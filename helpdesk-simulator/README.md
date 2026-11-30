@@ -133,9 +133,9 @@ chaque grade débloque des pannes plus complexes. Énergie : le café la remonte
 
 | Où | Quoi |
 |---|---|
-| **Votre PC** (HelpDesk Pro) | Tickets · **Annuaire AD** (déverrouiller, réinitialiser un mot de passe, activer/désactiver, groupes, créer un compte) · Parc (IP, VLAN, configs non sauvegardées) · **Prêts** (fiche de prêt) · **Terminal SSH** vers les switchs · Base de connaissances + mémo de commandes · Statistiques |
+| **Votre PC** (HelpDesk Pro) | Tickets · **Annuaire AD** (déverrouiller, réinitialiser un mot de passe, activer/désactiver, groupes, créer un compte) · Parc (IP, VLAN, configs non sauvegardées) · **Prêts** (fiche de prêt) · **Terminal SSH** vers les switchs · **Serveur de fichiers** (partages, droits Lecture/Modification par groupe, nouveau partage + GPO, restauration NAS) · Base de connaissances + mémo de commandes · Statistiques |
 | **Baie** (salle serveur) | Brassage au clic, cordons (couleur, longueur, stock), **console** de SW-01 / SW-02 (bouton ou clic sur la façade du switch) |
-| **Poste utilisateur** | Connexion (compte verrouillé, changement de mot de passe), **invite de commandes**, paramètres réseau (carte, DHCP / IP fixe), Explorateur (lecteurs réseau), Outlook (profil, quota, boîte partagée, phishing), imprimantes (file d’attente, par défaut, page de test), gestionnaire de périphériques, redémarrer / fermer la session |
+| **Poste utilisateur** | Connexion (compte verrouillé, changement de mot de passe), **invite de commandes**, paramètres réseau (carte, DHCP / IP fixe), **Explorateur** sur les lecteurs réseau (dossiers, Bloc-notes, nouveau dossier/fichier, copier/couper/coller, renommer, supprimer, Propriétés › Sécurité, Versions précédentes), Outlook (profil, quota, boîte partagée, phishing), imprimantes (file d’attente, par défaut, page de test), gestionnaire de périphériques, redémarrer / fermer la session |
 | **Sous les bureaux** (C) | Prise murale : brancher / débrancher, **tester** le câble, le **remplacer** |
 | **Arrière de l’unité centrale** | Câble HDMI, redémarrage, ouverture du boîtier (tournevis), ajout de RAM |
 | **Étagère / I** | Stock : câbles RJ45, cordons, testeur, tournevis, RAM, écran, HDMI, toner, portable de prêt… (réassort tous les 3 jours). L’objet sélectionné (1-9, molette) apparaît dans votre main ; visez un équipement et appuyez sur E pour l’utiliser. |
@@ -177,13 +177,34 @@ onglet **Kali (audit)** (portable branché sur un port libre : `ip a`, `macof`, 
 hors périmètre sont refusées), application **Wireshark** sur les postes, **priorité modifiable** dans les tickets (matrice ITIL),
 bouton **🛑 Arrêt d’urgence** dans la vue de la baie, LED orange quand un switch sature.
 
-### Les 29 scénarios
+### 🗄️ Lecteurs réseau partagés (SRV-FICHIERS)
+
+Les fichiers sont **réellement partagés** entre les postes : ce que Julie enregistre sur `S:` depuis PC-COMPTA-01
+apparaît immédiatement sur le `S:` de Karim (colonne « Modifié par »). Les lecteurs sont connectés par **GPO**
+selon les groupes AD de la session :
+
+| Lecteur | Partage | Mappé pour | Droits |
+|---|---|---|---|
+| `P:` | `\\SRV-FICHIERS\Commun` | tout le monde | Modification pour GG_Utilisateurs |
+| `S:` | `Compta` / `Commercial` / `Direction` / `RH` / `Juridique` | le service | Modification pour le service, Lecture pour la Direction (Compta, Commercial) |
+| `T:` | `Transfert` | tout le monde | Modification (échanges entre services) |
+| `L:` | `Logiciels` | tout le monde | Lecture (Modification pour le support) |
+| `H:` | `Utilisateurs\<login>` | chacun | dossier **personnel** (personne d’autre, sauf le support) |
+
+- Sur le poste : Explorateur (Bloc-notes, Lecture seule si droit R, erreurs 0x80070005 / 0x80070035), et dans `cmd` :
+  `S:`, `cd`, `dir`, `type`, `md`, `del`, `copy`, `echo texte > fichier`.
+- Les fichiers supprimés d’un partage ne vont pas dans la Corbeille : **Versions précédentes** (cliché de la nuit
+  NAS-01) ou console **Serveur de fichiers** de HelpDesk Pro.
+- Droits modifiés : effet immédiat ; groupe AD ajouté : il faut rouvrir la session (nouveau jeton) ; nouveau partage :
+  `gpupdate /force`.
+
+### Les 32 scénarios
 
 | Grade | Scénarios |
 |---|---|
 | Stagiaire | câble débranché · écran simplement éteint (faux ticket) · écran noir « aucun signal » (HDMI ou écran HS) · compte verrouillé + mot de passe oublié · file d’impression bloquée · toner vide · lecteur S: disparu · profil Outlook corrompu · boîte aux lettres pleine |
-| Technicien N1 | mauvais VLAN · port en shutdown · APIPA (VLAN 1) · groupe AD manquant (+ réouverture de session) · carte réseau désactivée · IP statique erronée · câble défectueux (testeur) · déménagement : prise non brassée · **phishing** (quiz des indices, bloquer, et si quelqu’un clique : réinitialiser le mot de passe) · boîte partagée (groupe AD + Outlook) · poste lent (RAM) · prêt de portable · directeur pressé (priorité très haute, imprimante par défaut) |
-| Technicien N2 | imprimante dans le mauvais VLAN · **boucle réseau** (mini-switch sur deux prises) · **config perdue après redémarrage** (plusieurs tickets, `write memory` obligatoire) · VPN en télétravail (téléphone, groupe GG_VPN) · **nouvel arrivant** (compte AD, brassage, VLAN, poste, session) |
+| Technicien N1 | mauvais VLAN · port en shutdown · APIPA (VLAN 1) · groupe AD manquant (+ réouverture de session) · carte réseau désactivée · IP statique erronée · câble défectueux (testeur) · déménagement : prise non brassée · **phishing** (quiz des indices, bloquer, et si quelqu’un clique : réinitialiser le mot de passe) · boîte partagée (groupe AD + Outlook) · poste lent (RAM) · prêt de portable · directeur pressé (priorité très haute, imprimante par défaut) · **droits en lecture seule** sur le partage Commercial · **fichier supprimé** (restauration depuis le cliché) |
+| Technicien N2 | imprimante dans le mauvais VLAN · **boucle réseau** (mini-switch sur deux prises) · **config perdue après redémarrage** (plusieurs tickets, `write memory` obligatoire) · VPN en télétravail (téléphone, groupe GG_VPN) · **nouvel arrivant** (compte AD, brassage, VLAN, poste, session) · **nouveau partage** « Projets » en Q: (Direction + Commercial, moindre privilège, GPO) |
 | Admin réseau | VLAN retirée des VLAN autorisées sur le trunk · **inondation MAC** (carte réseau défectueuse, table MAC saturée) |
 
 **Ajouter un scénario** : créer un fichier `src/data/scenarios/NN-mon-scenario.ts` qui exporte
@@ -246,9 +267,9 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**149 tests** Vitest :
+**161 tests** Vitest :
 
-- **chaque scénario** (29) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
+- **chaque scénario** (32) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;
 - **CLI IOS** : modes et invites, abréviations, erreurs `^`, `Incomplete`, `Ambiguous`, création auto de VLAN,
   shutdown/no shutdown et messages LINK/LINEPROTO, trunk allowed, err-disable, port-security, `show …`,
@@ -259,6 +280,8 @@ npm test
 - **AD / Windows** : création de compte, stratégie de mot de passe, verrouillage, partages et **jeton de session**,
   `gpupdate`, `net use` (erreurs 5, 53, 85), `ipconfig` (/all, /release, /renew, APIPA, média déconnecté), `ping`
   par nom, `nslookup`, `net user /domain`, `systeminfo`, impression, stock ;
+- **serveur de fichiers** : fichier écrit sur un poste lu/modifié sur un autre, droits R/RW, refus, dossiers personnels,
+  ACL à effet immédiat, suppression + restauration, nouveau partage + gpupdate, réseau coupé (53), commandes `cmd` ;
 - **tickets** : SLA, satisfaction, clôture, panne générale multi-tickets, escalade ;
 - **missions BTS** : barème (46 + 34), **chaque corrigé rédigé obtient la totalité des points** (et une réponse hors sujet 0),
   parcours complet des actions du dossier A (vue baie, priorité, arrêt d’urgence, port-security, SNMPv3, test macof),

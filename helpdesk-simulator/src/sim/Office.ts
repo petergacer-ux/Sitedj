@@ -8,7 +8,8 @@ import { USERS } from '../data/users';
 import { macFor } from '../network/ip';
 import type { Network } from '../network/Network';
 import { ITEMS, ITEM_IDS } from './items';
-import type { AdState, AdUser, ItemId, Mail, OfficeState, PcState, PrinterState } from './types';
+import type { AdState, AdUser, FsNode, ItemId, Mail, OfficeState, PcState, PrinterState, Share } from './types';
+import { clone as fsClone, findNode, initialShares, mkDir, mkFile, nowLabel, parseUnc, shareName } from './fileserver';
 
 export const DOMAIN = 'ENTREPRISE';
 export const DC_IP = '192.168.99.10';
@@ -66,14 +67,7 @@ export function createInitialOffice(): OfficeState {
       GG_BAL_Commercial: { name: 'GG_BAL_Commercial', description: 'Accès à la boîte partagée commercial@entreprise.fr' },
       GG_Admins_Helpdesk: { name: 'GG_Admins_Helpdesk', description: 'Techniciens du support' },
     },
-    shares: [
-      { path: '\\\\SRV-FICHIERS\\Commun', group: 'GG_Utilisateurs', letter: 'P:' },
-      { path: '\\\\SRV-FICHIERS\\Compta', group: 'GG_Compta', letter: 'S:' },
-      { path: '\\\\SRV-FICHIERS\\Commercial', group: 'GG_Commercial', letter: 'S:' },
-      { path: '\\\\SRV-FICHIERS\\Direction', group: 'GG_Direction', letter: 'S:' },
-      { path: '\\\\SRV-FICHIERS\\RH', group: 'GG_RH', letter: 'S:' },
-      { path: '\\\\SRV-FICHIERS\\Juridique', group: 'GG_Juridique', letter: 'S:' },
-    ],
+    shares: [],
   };
   for (const u of USERS) {
     const groups = ['GG_Utilisateurs', SERVICE_GROUP[u.service]].filter(Boolean) as string[];
@@ -105,6 +99,8 @@ export function createInitialOffice(): OfficeState {
     passwordResetAt: null,
   };
 
+  ad.shares = initialShares(ad);
+
   const pcs: Record<string, PcState> = {};
   const mkPc = (host: string, login: string | null): PcState => {
     const user = login ? ad.users[login] : null;
@@ -117,7 +113,7 @@ export function createInitialOffice(): OfficeState {
       monitorDead: false,
       powerCable: true,
       ramGb: 8,
-      drives: user ? gpoDrives(ad, user.groups) : [],
+      drives: user ? gpoDrives(ad, user.groups, user.login) : [],
       outlook: { profileCorrupt: false, mailboxUsage: 35 + (macFor(host).charCodeAt(10) % 30), shared: [], mails: user ? defaultMails(user.firstName) : [], blocked: [] },
       printers: ['IMP-COMPTA', 'Microsoft Print to PDF'],
       defaultPrinter: 'IMP-COMPTA',
@@ -148,13 +144,29 @@ export function createInitialOffice(): OfficeState {
 }
 
 /** Lecteurs mappés par la GPO selon des groupes. */
-export function gpoDrives(ad: AdState, groups: string[]): { letter: string; path: string }[] {
+export function gpoDrives(ad: AdState, groups: string[], login?: string | null): { letter: string; path: string }[] {
   const drives: { letter: string; path: string }[] = [];
   for (const s of ad.shares) {
-    if (groups.includes(s.group) && !drives.some((d) => d.letter === s.letter)) drives.push({ letter: s.letter, path: s.path });
+    const mapped = groups.includes(s.group) || (s.mapGroups ?? []).some((g) => groups.includes(g));
+    if (!mapped || drives.some((d) => d.letter === s.letter)) continue;
+    if (s.home) {
+      if (login) drives.push({ letter: s.letter, path: `${s.path}\\${login}` });
+    } else drives.push({ letter: s.letter, path: s.path });
   }
   return drives;
 }
+
+export type FsRight = 'none' | 'R' | 'RW';
+export type FsResult<T> = { ok: true; value: T; unc: string } | { ok: false; code: 2 | 3 | 5 | 53 | 67 | 80; message: string };
+
+const FS_MESSAGES: Record<number, string> = {
+  2: 'Le fichier spécifié est introuvable.',
+  3: 'Le chemin d’accès spécifié est introuvable.',
+  5: 'Accès refusé.',
+  53: 'Le chemin réseau n’a pas été trouvé.',
+  67: 'Nom de réseau introuvable.',
+  80: 'Le fichier existe.',
+};
 
 export class Office {
   private listeners = new Set<() => void>();
@@ -162,7 +174,14 @@ export class Office {
   constructor(
     public net: Network,
     public state: OfficeState,
-  ) {}
+  ) {
+    this.ensureFs();
+  }
+
+  /** Les sauvegardes d'avant l'ajout du serveur de fichiers n'ont pas d'arborescence : on la crée. */
+  private ensureFs(): void {
+    if (!this.state.ad.shares.length || this.state.ad.shares.some((s) => !s.root)) this.state.ad.shares = initialShares(this.state.ad);
+  }
 
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -175,6 +194,7 @@ export class Office {
 
   load(state: OfficeState): void {
     this.state = state;
+    this.ensureFs();
     this.changed();
   }
 
@@ -277,7 +297,7 @@ export class Office {
     if (!this.dcReachable(host) && pc.user !== u.login) return 'Aucun serveur d’ouverture de session n’est actuellement disponible pour traiter la demande.';
     pc.user = u.login;
     pc.sessionGroups = [...u.groups];
-    if (this.dcReachable(host)) pc.drives = gpoDrives(this.state.ad, pc.sessionGroups);
+    if (this.dcReachable(host)) pc.drives = gpoDrives(this.state.ad, pc.sessionGroups, pc.user);
     this.changed();
     return null;
   }
@@ -299,20 +319,32 @@ export class Office {
         const u = this.user(pc.user);
         if (u && !u.locked && u.enabled) {
           pc.sessionGroups = [...u.groups];
-          if (this.dcReachable(pc.host)) pc.drives = gpoDrives(this.state.ad, pc.sessionGroups);
+          if (this.dcReachable(pc.host)) pc.drives = gpoDrives(this.state.ad, pc.sessionGroups, pc.user);
         }
         this.changed();
       }
     }
   }
 
+  /** Droit effectif d'un poste (session ouverte) sur un chemin UNC. */
+  rightOn(host: string, unc: string): { right: FsRight; code: 0 | 5 | 53 | 67; share?: Share; segs?: string[] } {
+    if (!this.dcReachable(host)) return { right: 'none', code: 53 };
+    const p = parseUnc(this.state.ad.shares, unc);
+    if (!p) return { right: 'none', code: 67 };
+    const pc = this.pc(host)!;
+    const groups = pc.sessionGroups;
+    let right: FsRight = 'none';
+    for (const a of p.share.acl ?? [{ group: p.share.group, right: 'RW' as const }]) {
+      if (groups.includes(a.group)) right = a.right === 'RW' || (right as FsRight) === 'RW' ? 'RW' : 'R';
+    }
+    // Dossiers personnels : chacun le sien (le support garde l'accès).
+    if (p.share.home && right !== 'RW') right = p.segs[0]?.toLowerCase() === (pc.user ?? '').toLowerCase() ? 'RW' : 'none';
+    return { right, code: right === 'none' ? 5 : 0, share: p.share, segs: p.segs };
+  }
+
   /** Accès à un partage : 0 = OK, 53 = chemin introuvable (réseau), 5 = accès refusé, 67 = nom introuvable. */
   shareAccess(host: string, path: string): 0 | 5 | 53 | 67 {
-    const share = this.state.ad.shares.find((s) => s.path.toLowerCase() === path.toLowerCase());
-    if (!this.dcReachable(host)) return 53;
-    if (!share) return 67;
-    const pc = this.pc(host)!;
-    return pc.sessionGroups.includes(share.group) ? 0 : 5;
+    return this.rightOn(host, path).code;
   }
 
   /** net use X: \\chemin */
@@ -320,10 +352,10 @@ export class Office {
     const pc = this.pc(host)!;
     const L = letter.toUpperCase();
     if (pc.drives.some((d) => d.letter === L)) return 85;
-    const code = this.shareAccess(host, path);
-    if (code !== 0) return code;
-    const share = this.state.ad.shares.find((s) => s.path.toLowerCase() === path.toLowerCase())!;
-    pc.drives.push({ letter: L, path: share.path });
+    const r = this.rightOn(host, path);
+    if (r.code !== 0) return r.code;
+    const clean = `${r.share!.path}${r.segs!.length ? `\\${r.segs!.join('\\')}` : ''}`;
+    pc.drives.push({ letter: L, path: clean });
     this.changed();
     return 0;
   }
@@ -336,11 +368,222 @@ export class Office {
     return pc.drives.length !== before;
   }
 
+  // ================================================================ serveur de fichiers
+
+  /** « S:\Devis » ou « \\SRV-FICHIERS\Commercial\Devis » → chemin UNC (null si lecteur non connecté). */
+  toUnc(host: string, path: string): string | null {
+    const p = path.trim().replace(/\//g, '\\').replace(/\\+$/, '');
+    if (p.startsWith('\\\\')) return p;
+    const m = /^([A-Za-z]:)(.*)$/.exec(p);
+    if (!m) return null;
+    const drive = this.pc(host)?.drives.find((d) => d.letter === m[1].toUpperCase());
+    if (!drive) return null;
+    const rest = m[2].replace(/^\\/, '');
+    return rest ? `${drive.path}\\${rest}` : drive.path;
+  }
+
+  private fsErr(code: 2 | 3 | 5 | 53 | 67 | 80): { ok: false; code: 2 | 3 | 5 | 53 | 67 | 80; message: string } {
+    return { ok: false, code, message: FS_MESSAGES[code] };
+  }
+
+  private locate(host: string, path: string, need: 'R' | 'RW') {
+    const unc = this.toUnc(host, path);
+    if (!unc) return { err: this.fsErr(3) };
+    const r = this.rightOn(host, unc);
+    if (r.code !== 0) return { err: this.fsErr(r.code) };
+    if (need === 'RW' && r.right !== 'RW') return { err: this.fsErr(5) };
+    return { unc, share: r.share!, segs: r.segs!, right: r.right };
+  }
+
+  /** Contenu d'un dossier. */
+  fsList(host: string, path: string): FsResult<{ nodes: FsNode[]; right: FsRight }> {
+    const l = this.locate(host, path, 'R');
+    if ('err' in l) return l.err!;
+    const node = findNode(l.share.root!, l.segs);
+    if (!node) return this.fsErr(3);
+    if (node.type !== 'dir') return this.fsErr(3);
+    return { ok: true, value: { nodes: [...(node.children ?? [])].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1)), right: l.right }, unc: l.unc };
+  }
+
+  fsRead(host: string, path: string): FsResult<FsNode> {
+    const l = this.locate(host, path, 'R');
+    if ('err' in l) return l.err!;
+    const node = findNode(l.share.root!, l.segs);
+    if (!node || node.type !== 'file') return this.fsErr(2);
+    return { ok: true, value: node, unc: l.unc };
+  }
+
+  private parentOf(host: string, path: string) {
+    const l = this.locate(host, path, 'RW');
+    if ('err' in l) return { err: l.err! };
+    const name = l.segs[l.segs.length - 1];
+    if (!name) return { err: this.fsErr(5) };
+    const parent = findNode(l.share.root!, l.segs.slice(0, -1));
+    if (!parent || parent.type !== 'dir') return { err: this.fsErr(3) };
+    return { parent, name, unc: l.unc };
+  }
+
+  /** Crée ou remplace un fichier (enregistrer). */
+  fsWrite(host: string, path: string, content: string): FsResult<FsNode> {
+    const p = this.parentOf(host, path);
+    if ('err' in p) return p.err!;
+    const by = this.pc(host)?.user ?? 'inconnu';
+    const existing = p.parent.children!.find((c) => c.name.toLowerCase() === p.name.toLowerCase());
+    if (existing?.type === 'dir') return this.fsErr(5);
+    if (existing) Object.assign(existing, { content, by, modified: nowLabel() });
+    else p.parent.children!.push(mkFile(p.name, content, by));
+    this.changed();
+    return { ok: true, value: existing ?? p.parent.children![p.parent.children!.length - 1], unc: p.unc };
+  }
+
+  fsMkdir(host: string, path: string): FsResult<FsNode> {
+    const p = this.parentOf(host, path);
+    if ('err' in p) return p.err!;
+    if (p.parent.children!.some((c) => c.name.toLowerCase() === p.name.toLowerCase())) return this.fsErr(80);
+    const d = mkDir(p.name, this.pc(host)?.user ?? 'inconnu');
+    p.parent.children!.push(d);
+    this.changed();
+    return { ok: true, value: d, unc: p.unc };
+  }
+
+  fsDelete(host: string, path: string): FsResult<null> {
+    const p = this.parentOf(host, path);
+    if ('err' in p) return p.err!;
+    const i = p.parent.children!.findIndex((c) => c.name.toLowerCase() === p.name.toLowerCase());
+    if (i < 0) return this.fsErr(2);
+    p.parent.children!.splice(i, 1);
+    this.changed();
+    return { ok: true, value: null, unc: p.unc };
+  }
+
+  /** Éléments d'un dossier présents dans le cliché mais plus dans le partage (« Versions précédentes »). */
+  fsDeletedItems(host: string, path: string): { name: string; type: 'dir' | 'file'; snapshot: string }[] {
+    const l = this.locate(host, path, 'R');
+    if ('err' in l) return [];
+    const cur = findNode(l.share.root!, l.segs);
+    const out: { name: string; type: 'dir' | 'file'; snapshot: string }[] = [];
+    for (const snap of l.share.snapshots ?? []) {
+      const old = findNode(snap.root, l.segs);
+      for (const c of old?.children ?? []) if (!cur?.children?.some((x) => x.name === c.name) && !out.some((o) => o.name === c.name)) out.push({ name: c.name, type: c.type, snapshot: snap.label });
+    }
+    return out;
+  }
+
+  /** Restaure un élément supprimé depuis le dernier cliché. */
+  fsRestore(host: string, path: string): FsResult<FsNode> {
+    const p = this.parentOf(host, path);
+    if ('err' in p) return p.err!;
+    const l = this.locate(host, path, 'RW');
+    if ('err' in l) return l.err!;
+    for (const snap of l.share.snapshots ?? []) {
+      const old = findNode(snap.root, l.segs);
+      if (old) {
+        p.parent.children = p.parent.children!.filter((c) => c.name.toLowerCase() !== old.name.toLowerCase());
+        const copy = fsClone(old);
+        p.parent.children.push(copy);
+        this.changed();
+        return { ok: true, value: copy, unc: p.unc };
+      }
+    }
+    return this.fsErr(2);
+  }
+
+  // ---------------------------------------------------------------- administration des partages
+
+  share(name: string): Share | undefined {
+    return this.state.ad.shares.find((s) => shareName(s).toLowerCase() === name.toLowerCase());
+  }
+
+  setAcl(shareN: string, group: string, right: 'R' | 'RW' | null): void {
+    const s = this.share(shareN);
+    if (!s) return;
+    s.acl = (s.acl ?? []).filter((a) => a.group !== group);
+    if (right) s.acl.push({ group, right });
+    this.changed();
+  }
+
+  createShare(opts: { name: string; letter: string; mapGroups: string[]; acl: { group: string; right: 'R' | 'RW' }[] }): string | null {
+    const name = opts.name.trim();
+    if (!/^[\w-]{2,40}$/.test(name)) return 'Nom de partage invalide (lettres, chiffres, tiret).';
+    if (this.share(name)) return `Le partage ${name} existe déjà.`;
+    if (!/^[D-Z]:$/i.test(opts.letter)) return 'Lettre de lecteur invalide (D: à Z:).';
+    if (!opts.mapGroups.length) return 'Choisissez au moins un groupe auquel mapper le lecteur.';
+    const root = mkDir(name, 'administrateur');
+    this.state.ad.shares.push({
+      path: `\\\\SRV-FICHIERS\\${name}`,
+      group: opts.mapGroups[0],
+      mapGroups: opts.mapGroups.slice(1),
+      letter: opts.letter.toUpperCase(),
+      acl: opts.acl,
+      root,
+      snapshots: [{ label: 'Création', root: fsClone(root) }],
+    });
+    this.changed();
+    return null;
+  }
+
+  /** Console serveur : éléments supprimés d'un partage (toute l'arborescence) par rapport au dernier cliché. */
+  adminDeleted(shareN: string): { path: string; type: 'dir' | 'file'; snapshot: string }[] {
+    const s = this.share(shareN);
+    if (!s?.root) return [];
+    const out: { path: string; type: 'dir' | 'file'; snapshot: string }[] = [];
+    const walk = (old: FsNode, cur: FsNode | null, segs: string[], label: string) => {
+      for (const c of old.children ?? []) {
+        const now = cur?.children?.find((x) => x.name === c.name) ?? null;
+        if (!now) out.push({ path: [...segs, c.name].join('\\'), type: c.type, snapshot: label });
+        else if (c.type === 'dir') walk(c, now, [...segs, c.name], label);
+      }
+    };
+    for (const snap of s.snapshots ?? []) walk(snap.root, s.root, [], snap.label);
+    return out;
+  }
+
+  /** Console serveur : restaure un élément (chemin relatif au partage) depuis le cliché. */
+  adminRestore(shareN: string, rel: string): boolean {
+    const s = this.share(shareN);
+    if (!s?.root) return false;
+    const segs = rel.split('\\').filter(Boolean);
+    for (const snap of s.snapshots ?? []) {
+      const old = findNode(snap.root, segs);
+      if (!old) continue;
+      // recrée les dossiers parents manquants
+      let parent = s.root;
+      for (const seg of segs.slice(0, -1)) {
+        let next = parent.children!.find((c) => c.name === seg && c.type === 'dir');
+        if (!next) {
+          next = mkDir(seg, 'administrateur');
+          parent.children!.push(next);
+        }
+        parent = next;
+      }
+      parent.children = parent.children!.filter((c) => c.name !== old.name);
+      parent.children.push(fsClone(old));
+      this.changed();
+      return true;
+    }
+    return false;
+  }
+
+  /** Nombre de fichiers d'un partage. */
+  shareStats(shareN: string): { files: number; dirs: number } {
+    const s = this.share(shareN);
+    let files = 0;
+    let dirs = 0;
+    const walk = (n: FsNode) => n.children?.forEach((c) => (c.type === 'dir' ? (dirs++, walk(c)) : files++));
+    if (s?.root) walk(s.root);
+    return { files, dirs };
+  }
+
+  /** Cliché instantané de tous les partages (sauvegarde de la nuit). */
+  snapshotAll(label: string): void {
+    for (const s of this.state.ad.shares) if (s.root) s.snapshots = [{ label, root: fsClone(s.root) }];
+  }
+
   /** gpupdate /force : réapplique les lecteurs de la GPO (selon le jeton de session ACTUEL). */
   gpupdate(host: string): boolean {
     const pc = this.pc(host)!;
     if (!this.dcReachable(host)) return false;
-    for (const d of gpoDrives(this.state.ad, pc.sessionGroups)) if (!pc.drives.some((x) => x.letter === d.letter)) pc.drives.push(d);
+    for (const d of gpoDrives(this.state.ad, pc.sessionGroups, pc.user)) if (!pc.drives.some((x) => x.letter === d.letter)) pc.drives.push(d);
     this.changed();
     return true;
   }

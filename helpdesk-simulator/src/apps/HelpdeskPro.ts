@@ -39,7 +39,7 @@ export interface HelpdeskDeps {
   openTab?: string;
 }
 
-type Tab = 'tickets' | 'ad' | 'parc' | 'prets' | 'ssh' | 'kb' | 'stats' | 'sandbox' | 'missions' | 'supervision' | 'kali';
+type Tab = 'tickets' | 'ad' | 'files' | 'parc' | 'prets' | 'ssh' | 'kb' | 'stats' | 'sandbox' | 'missions' | 'supervision' | 'kali';
 
 const FOLLOWUPS = [
   'Bonjour, j’ai bien pris en compte votre demande, je passe à votre bureau dans quelques minutes.',
@@ -84,6 +84,7 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
   const tabs: [Tab, string][] = [
     ['tickets', '🎫 Tickets'],
     ['ad', '👥 Annuaire (AD)'],
+    ['files', '🗄️ Serveur de fichiers'],
     ['parc', '🖥️ Parc informatique'],
     ['prets', '💼 Prêts de matériel'],
     ['ssh', '🔐 Terminal SSH'],
@@ -355,6 +356,106 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
     }
   };
 
+  // ------------------------------------------------------------------ serveur de fichiers
+  let fsShare: string | null = null;
+  let fsCreate = false;
+  const renderFiles = () => {
+    const o = d.office;
+    const shares = o.state.ad.shares;
+    const groups = Object.keys(o.state.ad.groups).sort();
+    const nameOf = (sh: (typeof shares)[number]) => sh.path.split('\\').filter(Boolean).pop() ?? sh.path;
+    const aclOf = (sh: (typeof shares)[number]) => sh.acl ?? [{ group: sh.group, right: 'RW' as const }];
+    const mapped = (sh: (typeof shares)[number]) => [sh.group, ...(sh.mapGroups ?? [])];
+    const list = shares
+      .map((sh) => {
+        const st = o.shareStats(nameOf(sh));
+        return `<tr data-share="${escapeHtml(nameOf(sh))}" class="${fsShare === nameOf(sh) ? 'sel' : ''}"><td><b>${escapeHtml(nameOf(sh))}</b></td><td><code>${escapeHtml(sh.path)}</code></td><td>${sh.letter}</td><td>${mapped(sh).map(escapeHtml).join(', ')}${sh.home ? ' <small>(dossier perso)</small>' : ''}</td><td>${aclOf(sh).map((a) => `${escapeHtml(a.group)} <b>${a.right === 'RW' ? 'Modification' : 'Lecture'}</b>`).join('<br>')}</td><td>${st.files} fichiers · ${st.dirs} dossiers</td></tr>`;
+      })
+      .join('');
+    let detail = '';
+    const sh = fsShare ? o.share(fsShare) : undefined;
+    if (sh) {
+      const n = nameOf(sh);
+      const del = o.adminDeleted(n);
+      const opts = groups.map((g) => `<option>${escapeHtml(g)}</option>`).join('');
+      detail = `<div class="glpi-card"><h3>🔐 Autorisations NTFS / partage — ${escapeHtml(n)}</h3>
+        <table class="gtable"><thead><tr><th>Groupe</th><th>Autorisation</th><th></th></tr></thead><tbody>
+        ${aclOf(sh).map((a) => `<tr><td>👥 ${escapeHtml(a.group)}</td><td><select data-acl="${escapeHtml(a.group)}"><option value="R" ${a.right === 'R' ? 'selected' : ''}>Lecture</option><option value="RW" ${a.right === 'RW' ? 'selected' : ''}>Modification (lecture + écriture)</option></select></td><td><button class="gbtn small" data-acl-del="${escapeHtml(a.group)}">Retirer</button></td></tr>`).join('')}
+        </tbody></table>
+        <div class="row-form"><select id="acl-g">${opts}</select><select id="acl-r"><option value="R">Lecture</option><option value="RW">Modification</option></select><button class="gbtn" data-fs="acl-add">Ajouter le groupe</button></div>
+        <p class="muted">Les autorisations s’appliquent immédiatement. Un utilisateur ajouté à un <b>groupe</b> AD doit, lui, fermer puis rouvrir sa session (nouveau jeton).</p>
+        <h3>💾 Restauration depuis la sauvegarde NAS-01 (clichés instantanés)</h3>
+        ${del.length ? `<table class="gtable"><thead><tr><th>Élément supprimé</th><th>Cliché</th><th></th></tr></thead><tbody>${del.map((x) => `<tr><td>${x.type === 'dir' ? '📁' : '📄'} ${escapeHtml(x.path)}</td><td>${escapeHtml(x.snapshot)}</td><td><button class="gbtn small" data-fs-restore="${escapeHtml(x.path)}">Restaurer</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun élément supprimé depuis la dernière sauvegarde.</p>'}
+        <button class="gbtn" data-fs="snap">📸 Lancer une sauvegarde maintenant</button></div>`;
+    }
+    const form = fsCreate
+      ? `<div class="glpi-card"><h3>➕ Nouveau partage sur SRV-FICHIERS</h3>
+        <div class="row-form"><label>Nom <input id="ns-name" placeholder="Projets"></label><label>Lettre <input id="ns-letter" placeholder="Q:" size="3"></label></div>
+        <table class="gtable"><thead><tr><th>Groupe</th><th>Lecteur mappé (GPO)</th><th>Autorisation</th></tr></thead><tbody>
+        ${groups.map((g) => `<tr><td>${escapeHtml(g)}</td><td><input type="checkbox" data-ns-map="${escapeHtml(g)}"></td><td><select data-ns-acl="${escapeHtml(g)}"><option value="">—</option><option value="R">Lecture</option><option value="RW">Modification</option></select></td></tr>`).join('')}
+        </tbody></table>
+        <button class="gbtn primary" data-fs="create">Créer le partage et la GPO</button> <button class="gbtn" data-fs="cancel">Annuler</button></div>`
+      : '';
+    main.innerHTML = `${header('Serveur de fichiers › SRV-FICHIERS (\\\\SRV-FICHIERS · 192.168.99.10)')}<div class="glpi-pad">
+      <p>Partages SMB du domaine. Les lecteurs sont connectés par la <b>GPO « Lecteurs réseau »</b> à l’ouverture de session (ou <code>gpupdate /force</code>) selon les groupes de l’utilisateur. Cliquez sur un partage pour gérer ses droits ou restaurer des fichiers.</p>
+      <table class="gtable fs-shares"><thead><tr><th>Partage</th><th>Chemin UNC</th><th>Lecteur</th><th>Mappé pour</th><th>Autorisations</th><th>Contenu</th></tr></thead><tbody>${list}</tbody></table>
+      <p><button class="gbtn" data-fs="new">➕ Nouveau partage</button></p>${form}${detail}</div>`;
+
+    const q = <T extends HTMLElement>(sel: string) => main.querySelector<T>(sel);
+    main.querySelectorAll<HTMLElement>('[data-share]').forEach((r) =>
+      r.addEventListener('click', () => {
+        fsShare = fsShare === r.dataset.share ? null : r.dataset.share!;
+        renderFiles();
+      }),
+    );
+    main.querySelectorAll<HTMLSelectElement>('[data-acl]').forEach((sel) =>
+      sel.addEventListener('change', () => {
+        o.setAcl(fsShare!, sel.dataset.acl!, sel.value as 'R' | 'RW');
+        d.toast(`${sel.dataset.acl} : ${sel.value === 'RW' ? 'Modification' : 'Lecture'} sur ${fsShare}.`, 'ok');
+        renderFiles();
+      }),
+    );
+    main.querySelectorAll<HTMLElement>('[data-acl-del]').forEach((b) =>
+      b.addEventListener('click', () => {
+        o.setAcl(fsShare!, b.dataset.aclDel!, null);
+        d.toast(`${b.dataset.aclDel} retiré des autorisations de ${fsShare}.`, 'warn');
+        renderFiles();
+      }),
+    );
+    main.querySelectorAll<HTMLElement>('[data-fs-restore]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (o.adminRestore(fsShare!, b.dataset.fsRestore!)) d.toast(`${b.dataset.fsRestore} restauré depuis NAS-01.`, 'ok');
+        renderFiles();
+      }),
+    );
+    main.querySelectorAll<HTMLElement>('[data-fs]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const a = b.dataset.fs;
+        if (a === 'new') fsCreate = true;
+        else if (a === 'cancel') fsCreate = false;
+        else if (a === 'acl-add') {
+          o.setAcl(fsShare!, q<HTMLSelectElement>('#acl-g')!.value, q<HTMLSelectElement>('#acl-r')!.value as 'R' | 'RW');
+          d.toast('Autorisation ajoutée.', 'ok');
+        } else if (a === 'snap') {
+          o.snapshotAll(`Manuelle ${formatTime(d.state.clock.minutes)}`);
+          d.toast('Sauvegarde NAS-01 terminée (clichés instantanés de tous les partages).', 'ok');
+        } else if (a === 'create') {
+          const mapGroups = [...main.querySelectorAll<HTMLInputElement>('[data-ns-map]')].filter((c) => c.checked).map((c) => c.dataset.nsMap!);
+          const acl = [...main.querySelectorAll<HTMLSelectElement>('[data-ns-acl]')].filter((s2) => s2.value).map((s2) => ({ group: s2.dataset.nsAcl!, right: s2.value as 'R' | 'RW' }));
+          let letter = q<HTMLInputElement>('#ns-letter')!.value.trim().toUpperCase();
+          if (/^[A-Z]$/.test(letter)) letter += ':';
+          const err = o.createShare({ name: q<HTMLInputElement>('#ns-name')!.value, letter, mapGroups, acl });
+          if (err) return d.toast(err, 'error');
+          if (!acl.length) d.toast('Partage créé sans autorisation : personne ne pourra l’ouvrir !', 'warn');
+          else d.toast('Partage créé. Les utilisateurs l’auront à la prochaine ouverture de session (ou gpupdate /force).', 'ok');
+          fsCreate = false;
+          fsShare = q<HTMLInputElement>('#ns-name')!.value.trim();
+        }
+        renderFiles();
+      }),
+    );
+  };
+
   // ------------------------------------------------------------------ supervision
   const renderSupervision = () => {
     const traps = [...(d.net.state.traps ?? [])].reverse();
@@ -527,6 +628,7 @@ SW-01 : .99.2   SW-02 : .99.3</pre></div></div></details>
       main.append(adEl);
     } else if (tab === 'parc') renderParc();
     else if (tab === 'prets') renderPrets();
+    else if (tab === 'files') renderFiles();
     else if (tab === 'ssh') renderSsh();
     else if (tab === 'kb') renderKb();
     else if (tab === 'stats') renderStats();

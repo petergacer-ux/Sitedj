@@ -12,6 +12,7 @@ import { formatTime } from '../state/clock';
 import { el, escapeHtml } from '../ui/dom';
 import { createTerminal, terminalStore } from './Terminal';
 import { captureFor } from '../sim/capture';
+import { createExplorer } from './Explorer';
 import { applyPos, makeDraggable, type DragPos } from '../ui/drag';
 
 export interface DesktopDeps {
@@ -24,15 +25,6 @@ export interface DesktopDeps {
 }
 
 type AppId = 'cmd' | 'net' | 'explorer' | 'outlook' | 'printers' | 'devices' | 'wireshark';
-
-const SHARE_FILES: Record<string, string[]> = {
-  Commun: ['📁 Notes de service', '📁 Modèles Word', '📄 Charte informatique.pdf', '📄 Planning congés 2026.xlsx'],
-  Compta: ['📁 Clôture 2026', '📁 Factures fournisseurs', '📁 Banque', '📄 Grand livre.xlsx', '📄 TVA T3.xlsx'],
-  Commercial: ['📁 Devis', '📁 Clients', '📄 Tarifs 2026.pdf', '📄 Pipeline.xlsx'],
-  Direction: ['📁 CODIR', '📁 Budget', '📄 Stratégie 2027.pptx'],
-  RH: ['📁 Dossiers salariés', '📁 Recrutement', '📄 Organigramme.pdf'],
-  Juridique: ['📁 Contrats', '📁 Contentieux', '📄 CGV.docx'],
-};
 
 const PHISH_CLUES: { id: string; label: string; real: boolean }[] = [
   { id: 'domain', label: 'L’adresse de l’expéditeur n’est pas celle de la vraie banque', real: true },
@@ -49,7 +41,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   let app: AppId | null = null;
   let loginMode: 'tile' | 'other' | 'change' = 'tile';
   let selectedMail: string | null = null;
-  let explorerPath: string | null = null;
+  const explorerUi = createExplorer({ office: d.office, host, toast: d.toast });
   let queueOpen: string | null = null;
   const shell = new WindowsShell(d.office, host);
   let term: ReturnType<typeof createTerminal> | null = null;
@@ -285,22 +277,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       </fieldset></div>`;
   };
 
-  const explorer = () => {
-    const p = pc();
-    if (explorerPath) {
-      const code = d.office.shareAccess(host, explorerPath);
-      const name = explorerPath.split('\\').pop() ?? '';
-      const body =
-        code === 0
-          ? `<ul class="files">${(SHARE_FILES[name] ?? ['📄 Lisez-moi.txt']).map((f) => `<li>${f}</li>`).join('')}</ul>`
-          : `<div class="win-dialog-err">❌ <b>${escapeHtml(explorerPath)}</b><br>${code === 5 ? 'Vous n’avez pas l’autorisation d’accéder à cette ressource. Contactez votre administrateur réseau pour obtenir l’accès.' : 'Windows ne peut pas accéder à ce chemin. Vérifiez l’orthographe du nom. Sinon, il y a peut-être un problème avec votre réseau.'}<br><small>Code d’erreur : 0x${code === 5 ? '80070005' : '80070035'}</small></div>`;
-      return `<div class="addr"><button class="wbtn2" data-act="exp-up">↑</button><input id="exp-path" value="${escapeHtml(explorerPath)}"><button class="wbtn2" data-act="exp-go">→</button></div>${body}`;
-    }
-    const drives = [`<li data-drive="C:">💽 Disque local (C:)</li>`, ...p.drives.map((dr) => `<li data-path="${escapeHtml(dr.path)}">🗄️ ${escapeHtml(dr.path.split('\\').pop() ?? '')} (${escapeHtml(dr.path.replace(/^\\\\/, '\\\\'))}) (${dr.letter})</li>`)];
-    return `<div class="addr"><span>Ce PC</span><input id="exp-path" placeholder="Tapez un chemin, ex. \\\\SRV-FICHIERS\\Compta"><button class="wbtn2" data-act="exp-go">→</button></div>
-      <h4>Périphériques et lecteurs</h4><ul class="files drives">${drives.join('')}</ul>
-      <p class="muted">Lecteurs réseau connectés : ${p.drives.length ? p.drives.map((x) => x.letter).join(', ') : 'aucun'}</p>`;
-  };
+  const explorer = () => explorerUi.html();
 
   const outlook = () => {
     const o = pc().outlook;
@@ -408,14 +385,6 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
             d.toast('Paramètres IPv4 enregistrés.', 'ok');
             break;
           }
-          case 'exp-go': {
-            const v = q<HTMLInputElement>('#exp-path')!.value.trim();
-            if (v) explorerPath = v.replace(/\//g, '\\');
-            break;
-          }
-          case 'exp-up':
-            explorerPath = null;
-            break;
           case 'new-profile':
             o.profileCorrupt = false;
             d.office.changed();
@@ -499,12 +468,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         refresh();
       }),
     );
-    area.querySelectorAll<HTMLElement>('[data-path]').forEach((n) =>
-      n.addEventListener('click', () => {
-        explorerPath = n.dataset.path!;
-        refresh();
-      }),
-    );
+    if (app === 'explorer') explorerUi.bind(area, refresh);
     area.querySelectorAll<HTMLElement>('[data-mail]').forEach((n) =>
       n.addEventListener('click', () => {
         selectedMail = n.dataset.mail!;

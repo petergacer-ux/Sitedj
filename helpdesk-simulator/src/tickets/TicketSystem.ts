@@ -113,7 +113,8 @@ export class TicketSystem {
   /** Crée un ticket pour un scénario : injecte la panne dans le monde. */
   create(sc: ScenarioDef, target: ScenarioTarget, now: number, channel?: Channel): Ticket[] {
     sc.inject(this.ctx, target);
-    const extra = sc.extraTargets?.(this.ctx, target) ?? [];
+    const busy = new Set(this.open.map((t) => t.requester));
+    const extra = (sc.extraTargets?.(this.ctx, target) ?? []).filter((x) => x.user !== target.user && !busy.has(x.user));
     const created: Ticket[] = [];
     for (const t of [target, ...extra]) {
       const ticket: Ticket = {

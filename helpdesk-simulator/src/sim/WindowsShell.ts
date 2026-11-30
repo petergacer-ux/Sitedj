@@ -21,14 +21,76 @@ export class WindowsShell {
     readonly host: string,
   ) {}
 
+  /** Répertoire courant sur un lecteur réseau (null = dossier local de l'utilisateur). */
+  cwd: string | null = null;
+
   get prompt(): string {
     const pc = this.office.pc(this.host);
-    return `C:\\Users\\${pc?.user ?? 'Administrateur'}>`;
+    return `${this.cwd ?? `C:\\Users\\${pc?.user ?? 'Administrateur'}`}>`;
+  }
+
+  /** Chemin absolu à partir d'un chemin relatif au répertoire courant. */
+  private abs(p: string): string | null {
+    const t = p.replace(/^"|"$/g, '').replace(/\//g, '\\');
+    if (/^[A-Za-z]:/.test(t) || t.startsWith('\\\\')) return t;
+    if (!this.cwd) return null;
+    if (t === '..') return this.cwd.replace(/\\[^\\]+$/, '') || this.cwd;
+    return `${this.cwd.replace(/\\$/, '')}\\${t}`;
+  }
+
+  private fsError(code: number): string {
+    return code === 2 ? 'Le fichier spécifié est introuvable.' : code === 5 ? 'Accès refusé.' : code === 53 ? 'Le chemin réseau n’a pas été trouvé.' : code === 80 ? 'Un sous-répertoire ou un fichier existe déjà.' : 'Le chemin d’accès spécifié est introuvable.';
+  }
+
+  private dir(arg?: string): string {
+    const pc = this.office.pc(this.host)!;
+    const target = arg ? this.abs(arg) : this.cwd;
+    if (!target) {
+      return ` Le volume dans le lecteur C n’a pas de nom.\n\n Répertoire de C:\\Users\\${pc.user}\n\n23/11/2026  08:12    <DIR>          Bureau\n23/11/2026  08:12    <DIR>          Documents\n23/11/2026  08:12    <DIR>          Téléchargements\n               0 fichier(s)                0 octets\n               3 Rép(s)  182 441 263 104 octets libres\n\n(Les données professionnelles sont sur les lecteurs réseau : tapez « net use » pour les voir.)`;
+    }
+    const r = this.office.fsList(this.host, target);
+    if (!r.ok) return this.fsError(r.code);
+    const letter = /^([A-Za-z]):/.exec(target)?.[1]?.toUpperCase();
+    const files = r.value.nodes.filter((n) => n.type === 'file');
+    const dirs = r.value.nodes.filter((n) => n.type === 'dir');
+    const size = (n: { content?: string }) => (n.content?.length ?? 0) * 3 + 12;
+    const lines = [
+      letter ? ` Le volume dans le lecteur ${letter} s’appelle ${r.unc.split('\\')[3] ?? ''}` : ` Le volume ${r.unc}`,
+      ' Le numéro de série du volume est 4A2C-91F0',
+      '',
+      ` Répertoire de ${target.replace(/^([a-z]):/, (m) => m.toUpperCase())}`,
+      '',
+      ...r.value.nodes.map((n) => `${n.modified.replace(' ', '  ')}    ${n.type === 'dir' ? '<DIR>         ' : String(size(n)).padStart(14)} ${n.name}`),
+      `${String(files.length).padStart(16)} fichier(s) ${String(files.reduce((a, f) => a + size(f), 0)).padStart(16)} octets`,
+      `${String(dirs.length).padStart(16)} Rép(s)  1 234 567 168 octets libres`,
+    ];
+    return lines.join('\n');
   }
 
   exec(line: string): ShellResult {
     const raw = line.trim();
     if (!raw) return { out: '' };
+    // « S: » : changer de lecteur
+    if (/^[A-Za-z]:$/.test(raw)) {
+      if (raw.toUpperCase() === 'C:') {
+        this.cwd = null;
+        return { out: '' };
+      }
+      const r = this.office.fsList(this.host, raw);
+      if (!r.ok) return { out: r.code === 3 ? 'Le chemin d’accès spécifié est introuvable.' : this.fsError(r.code) };
+      this.cwd = raw.toUpperCase() + '\\';
+      return { out: '' };
+    }
+    // « echo texte > fichier » : écrire un fichier
+    const redir = /^echo\s+(.*?)\s*(>>?)\s*(.+)$/i.exec(raw);
+    if (redir) {
+      const t = this.abs(redir[3]);
+      if (!t) return { out: 'Accès refusé.' };
+      const prev = redir[2] === '>>' ? this.office.fsRead(this.host, t) : null;
+      const content = (prev && prev.ok ? (prev.value.content ?? '') + '\n' : '') + redir[1];
+      const r = this.office.fsWrite(this.host, t, content);
+      return { out: r.ok ? '' : this.fsError(r.code) };
+    }
     const parts = raw.split(/\s+/);
     const cmd = parts[0].toLowerCase().replace(/\.exe$/, '');
     const args = parts.slice(1);
@@ -42,6 +104,51 @@ export class WindowsShell {
         return { out: this.nslookup(args[0]) };
       case 'tracert':
         return { out: this.tracert(args[0]) };
+      case 'dir':
+        return { out: this.dir(args.join(' ') || undefined) };
+      case 'cd':
+      case 'chdir': {
+        if (!args.length) return { out: this.cwd ?? `C:\\Users\\${this.office.pc(this.host)?.user}` };
+        const t = this.abs(args.join(' '));
+        if (!t) return { out: 'Le chemin d’accès spécifié est introuvable.' };
+        const r = this.office.fsList(this.host, t);
+        if (!r.ok) return { out: this.fsError(r.code) };
+        this.cwd = t.replace(/\\$/, '');
+        return { out: '' };
+      }
+      case 'type': {
+        const t = this.abs(args.join(' '));
+        if (!t) return { out: 'Le fichier spécifié est introuvable.' };
+        const r = this.office.fsRead(this.host, t);
+        return { out: r.ok ? (r.value.content ?? '') : this.fsError(r.code) };
+      }
+      case 'md':
+      case 'mkdir': {
+        const t = this.abs(args.join(' '));
+        if (!t) return { out: 'Accès refusé.' };
+        const r = this.office.fsMkdir(this.host, t);
+        return { out: r.ok ? '' : this.fsError(r.code) };
+      }
+      case 'del':
+      case 'erase':
+      case 'rd':
+      case 'rmdir': {
+        const t = this.abs(args.filter((a) => !a.startsWith('/')).join(' '));
+        if (!t) return { out: 'Le fichier spécifié est introuvable.' };
+        const r = this.office.fsDelete(this.host, t);
+        return { out: r.ok ? '' : this.fsError(r.code) };
+      }
+      case 'copy': {
+        const [src, dst] = args.filter((a) => !a.startsWith('/'));
+        const a = src && this.abs(src);
+        const b = dst && this.abs(dst);
+        if (!a || !b) return { out: 'La syntaxe de la commande n’est pas correcte.' };
+        const r = this.office.fsRead(this.host, a);
+        if (!r.ok) return { out: this.fsError(r.code) };
+        const isDir = this.office.fsList(this.host, b).ok;
+        const w = this.office.fsWrite(this.host, isDir ? `${b.replace(/\\$/, '')}\\${r.value.name}` : b, r.value.content ?? '');
+        return { out: w.ok ? '        1 fichier(s) copié(s).' : this.fsError(w.code) };
+      }
       case 'hostname':
         return { out: this.host };
       case 'whoami':
@@ -75,6 +182,8 @@ export class WindowsShell {
             '  NSLOOKUP nom                                     Interroger le DNS',
             '  TRACERT hôte                                     Suivre l’itinéraire',
             '  NET USE [X: \\\\serveur\\partage | X: /delete]       Lecteurs réseau',
+            '  S:  ·  CD dossier  ·  DIR  ·  TYPE fichier            Parcourir un lecteur réseau',
+            '  MD dossier · DEL fichier · COPY src dest · ECHO texte > fichier',
             '  NET USER login /domain                           Infos d’un compte AD',
             '  GPUPDATE /force                                  Réappliquer les stratégies',
             '  HOSTNAME, WHOAMI, GETMAC, SYSTEMINFO, VER',

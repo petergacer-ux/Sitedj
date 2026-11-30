@@ -28,9 +28,35 @@ export interface AdGroup {
 export interface Share {
   /** Chemin UNC, ex. \\SRV-FICHIERS\Compta */
   path: string;
+  /** Groupe auquel la GPO mappe le lecteur. */
   group: string;
   /** Lettre mappée par GPO aux membres du groupe. */
   letter: string;
+  /** Autres groupes auxquels la GPO mappe aussi ce lecteur. */
+  mapGroups?: string[];
+  /** Droits NTFS / de partage : R = lecture, RW = modification. */
+  acl?: AclEntry[];
+  /** Partage des dossiers personnels (un sous-dossier par utilisateur, accès réservé). */
+  home?: boolean;
+  /** Arborescence des fichiers. */
+  root?: FsNode;
+  /** Clichés instantanés (« Versions précédentes ») / sauvegardes NAS-01. */
+  snapshots?: { label: string; root: FsNode }[];
+}
+
+export interface AclEntry {
+  group: string;
+  right: 'R' | 'RW';
+}
+
+export interface FsNode {
+  name: string;
+  type: 'dir' | 'file';
+  content?: string;
+  modified: string;
+  /** Dernier utilisateur à avoir modifié l'élément. */
+  by: string;
+  children?: FsNode[];
 }
 
 export interface AdState {
