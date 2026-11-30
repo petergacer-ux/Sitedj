@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:single": "node scripts/build-single.mjs"
+    "build:single": "node scripts/build-single.mjs",
+    "publish:web": "node scripts/build-single.mjs && node -e \"const fs=require('fs');fs.mkdirSync('../docs',{recursive:true});fs.copyFileSync('dist-single/helpdesk-simulator.html','../docs/index.html');fs.writeFileSync('../docs/.nojekyll','');console.log('docs/index.html pr\u00eat')\""
   },
   "dependencies": {
     "three": "^0.187.0"

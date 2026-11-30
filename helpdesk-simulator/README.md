@@ -7,6 +7,14 @@ problèmes **pour de vrai** : le jeu vérifie l'état réel du monde.
 
 > Projet pensé pour les étudiants **BTS SIO option SISR** : les commandes et le vocabulaire sont réalistes.
 
+## 🌐 Jouer en ligne (sans installation, sans compte)
+
+Le jeu est publié avec GitHub Pages : **https://petergacer-ux.github.io/Sitedj/**
+(fichier `docs/index.html` à la racine du dépôt, régénéré avec `npm run publish:web`).
+
+Activation (une seule fois) : sur GitHub, dépôt → **Settings** → **Pages** → *Build and deployment* :
+Source « Deploy from a branch », branche `claude/helpdesk-simulator-3d-7kuzpv`, dossier `/docs` → **Save**.
+
 ## 🚀 Lancer le jeu
 
 Prérequis : [Node.js](https://nodejs.org/) 20 ou plus.
