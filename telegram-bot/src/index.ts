@@ -98,7 +98,9 @@ bot.use(async (ctx, next) => {
 });
 
 bot.command("start", (ctx) =>
-  ctx.reply("Salut 👋 Écris-moi ton message, je te réponds !\n/reset pour repartir de zéro."),
+  ctx.reply(
+    "Coucou toi 😘\n\n(Je suis un personnage IA, réservé aux adultes 18+.)\n/reset pour repartir de zéro.",
+  ),
 );
 
 bot.command("reset", (ctx) => {
