@@ -27,6 +27,8 @@ import { FirstPersonController } from './engine/FirstPersonController';
 import { InteractionSystem } from './engine/InteractionSystem';
 import { Renderer } from './engine/Renderer';
 import { Tutorial } from './game/Tutorial';
+import { getMission } from './data/missions';
+import type { MissionCtx, MissionProgress } from './missions/types';
 import { Network } from './network/Network';
 import { createInitialNetwork } from './network/initial';
 import { Office, createInitialOffice } from './sim/Office';
@@ -202,6 +204,11 @@ export class Game {
         returnPatch: () => this.office.state.stock.patch++,
         openConsole: (sw) => this.openSwitchConsole(sw),
         patchStock: () => this.office.state.stock.patch,
+        emergencyStop: () => {
+          this.net.emergencyStop();
+          this.state.toast('Arrêt d’urgence de la baie : tous les switchs redémarrent (environ 20 secondes).', 'warn', '🛑 Arrêt d’urgence');
+          for (const sw of Object.values(this.net.state.switches)) if (!sw.unmanaged) setTimeout(() => this.net.finishReboot(sw.id), 20000);
+        },
       },
     );
     this.resetPlayer();
@@ -460,7 +467,36 @@ export class Game {
       createScenario: (id: string) => this.sandboxScenario(id),
       toast: (text: string, kind: 'ok' | 'warn' | 'error' | 'info' = 'info') => this.state.toast(text, kind),
       openTicket,
+      missions: {
+        ctx: (id: string) => this.missionCtx(id),
+        start: (id: string) => this.startMission(id),
+        hasProgress: (id: string) => !!this.office.state.missions?.[id],
+        toast: (text: string, kind: 'ok' | 'warn' | 'error' | 'info' = 'info') => this.state.toast(text, kind),
+        sandbox: this.state.sandbox,
+      },
     };
+  }
+
+  // ================================================================ missions BTS
+
+  private missionCtx(id: string): MissionCtx {
+    const all = (this.office.state.missions ??= {});
+    const progress = (all[id] ??= this.newProgress());
+    return { net: this.net, office: this.office, tickets: this.tickets, now: () => this.now(), progress };
+  }
+
+  private newProgress(): MissionProgress {
+    return { started: Date.now(), answers: {}, scores: {}, hints: {}, fw: { filters: [], redirects: [] }, data: {}, finished: false };
+  }
+
+  /** (Re)démarre une mission : remet la progression à zéro et met en place la situation dans le monde. */
+  private startMission(id: string): void {
+    const m = getMission(id);
+    if (!m) return;
+    (this.office.state.missions ??= {})[id] = this.newProgress();
+    m.start?.(this.missionCtx(id));
+    this.office.changed();
+    this.state.toast(`Mission démarrée : ${m.title}. Lisez le contexte et les documents, puis traitez les questions dans l’ordre.`, 'info', '🎓 Mission BTS');
   }
 
   private openHelpdesk(view: FocusView, openTicket?: number): void {
@@ -510,6 +546,7 @@ export class Game {
     const pos = rack.front.clone().addScaledVector(rack.frontNormal, dist).setY(y);
     const look = rack.front.clone().setY(y);
     sound.play('open');
+    this.office.state.flags.rackViewedAt = Date.now();
     this.rackCtl.enter();
     await this.controller.focusOn(pos, look, 0.7);
   }

@@ -11,6 +11,7 @@ import { WindowsShell } from '../sim/WindowsShell';
 import { formatTime } from '../state/clock';
 import { el, escapeHtml } from '../ui/dom';
 import { createTerminal, terminalStore } from './Terminal';
+import { captureFor } from '../sim/capture';
 
 export interface DesktopDeps {
   office: Office;
@@ -21,7 +22,7 @@ export interface DesktopDeps {
   onReboot: (host: string) => void;
 }
 
-type AppId = 'cmd' | 'net' | 'explorer' | 'outlook' | 'printers' | 'devices';
+type AppId = 'cmd' | 'net' | 'explorer' | 'outlook' | 'printers' | 'devices' | 'wireshark';
 
 const SHARE_FILES: Record<string, string[]> = {
   Commun: ['📁 Notes de service', '📁 Modèles Word', '📄 Charte informatique.pdf', '📄 Planning congés 2026.xlsx'],
@@ -140,6 +141,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     ['outlook', '📧', 'Outlook'],
     ['printers', '🖨️', 'Imprimantes'],
     ['devices', '🧩', 'Gestionnaire de périphériques'],
+    ['wireshark', '🦈', 'Wireshark'],
     ['reboot', '🔄', 'Redémarrer'],
     ['logoff', '🚪', 'Fermer la session'],
   ];
@@ -233,6 +235,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     else if (app === 'outlook') area.innerHTML = win('Outlook', outlook(), true);
     else if (app === 'printers') area.innerHTML = win('Imprimantes et scanners', printers(), true);
     else if (app === 'devices') area.innerHTML = win('Gestionnaire de périphériques', devices());
+    else if (app === 'wireshark') area.innerHTML = win('Wireshark — capture sur Ethernet', wireshark(), true);
     area.querySelector('[data-act="close-app"]')?.addEventListener('click', () => {
       app = null;
       term = null;
@@ -351,6 +354,14 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         <li>🧠 Mémoire<ul><li>${p.ramGb} Go DDR4 ${p.ramGb < 8 ? '<span class="orange-t">(insuffisant pour Windows 10 + Office + Teams)</span>' : ''}</li></ul></li>
         <li>⌨️ Claviers<ul><li>Périphérique clavier PS/2 standard</li></ul></li>
       </ul></li></ul>`;
+  };
+
+  const wireshark = () => {
+    const frames = captureFor(d.net, host);
+    if (!frames.length) return '<p class="win-dialog-err">Aucune interface active : le poste n’a pas d’adresse IP.</p>';
+    return `<div class="ws-bar">📡 Capture en cours sur « Ethernet » (${escapeHtml(d.net.hostIp(host).ip ?? '')}) — ${frames.length} paquets <button class="wbtn2 small" data-act="ws-refresh">🔄 Relancer</button></div>
+      <table class="ws-table"><tr><th>No.</th><th>Time</th><th>Source</th><th>Destination</th><th>MAC source</th><th>MAC destination</th><th>Protocol</th><th>Info</th></tr>
+      ${frames.map((f) => `<tr class="ws-${f.proto.toLowerCase().replace(/[^a-z]/g, '')}"><td>${f.no}</td><td>${f.time}</td><td>${f.srcIp}</td><td>${f.dstIp}</td><td>${f.srcMac}</td><td>${f.dstMac}</td><td>${f.proto}</td><td>${escapeHtml(f.info)}</td></tr>`).join('')}</table>`;
   };
 
   // ------------------------------------------------------------------ actions des applications

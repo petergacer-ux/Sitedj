@@ -179,8 +179,10 @@ export class WindowsShell {
     const lines = [head];
     let received = 0;
     for (let i = 0; i < count; i++) {
-      if (res.result === 'ok') {
-        const t = isPrivate(r.ip) ? '<1ms' : `=${12 + ((i * 7) % 5)} ms`;
+      if (res.result === 'ok' && res.slow && i % 3 === 1) {
+        lines.push('Délai d’attente de la demande dépassé.');
+      } else if (res.result === 'ok') {
+        const t = res.slow ? `=${1450 + ((i * 397) % 900)} ms` : isPrivate(r.ip) ? '<1ms' : `=${12 + ((i * 7) % 5)} ms`;
         lines.push(`Réponse de ${r.ip} : octets=32 temps${t} TTL=${res.ttl}`);
         received++;
       } else if (res.result === 'unreachable') {
@@ -189,12 +191,13 @@ export class WindowsShell {
       else lines.push('PING : échec de la transmission. Défaillance générale.');
     }
     const recvCount = res.result === 'unreachable' ? count : received;
+    const slow = res.result === 'ok' && res.slow;
     lines.push(
       '',
       `Statistiques Ping pour ${r.ip}:`,
       `    Paquets : envoyés = ${count}, reçus = ${recvCount}, perdus = ${count - recvCount} (perte ${Math.round(((count - recvCount) / count) * 100)}%),`,
     );
-    if (received) lines.push('Durée approximative des boucles en millisecondes :', `    Minimum = 0ms, Maximum = ${isPrivate(r.ip) ? 1 : 16}ms, Moyenne = ${isPrivate(r.ip) ? 0 : 13}ms`);
+    if (received) lines.push('Durée approximative des boucles en millisecondes :', slow ? '    Minimum = 1450ms, Maximum = 2347ms, Moyenne = 1904ms' : `    Minimum = 0ms, Maximum = ${isPrivate(r.ip) ? 1 : 16}ms, Moyenne = ${isPrivate(r.ip) ? 0 : 13}ms`);
     return lines.join('\n');
   }
 

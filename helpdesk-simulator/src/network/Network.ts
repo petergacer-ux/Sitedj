@@ -40,7 +40,7 @@ export interface LinkInfo {
 }
 
 export type PingResult =
-  | { result: 'ok'; ttl: number }
+  | { result: 'ok'; ttl: number; slow?: boolean }
   | { result: 'timeout' }
   | { result: 'unreachable'; from: string }
   | { result: 'general' };
@@ -87,10 +87,150 @@ export class Network {
   }
 
   /** À appeler après toute modification de l'état. */
+  private psNotified = new Set<string>();
+
+  /** Horloge (ms) — remplaçable dans les tests. */
+  now: () => number = () => Date.now();
+
   changed(): void {
     this.state.version++;
     this.cache = null;
+    this.applyPortSecurity();
     this.listeners.forEach((fn) => fn());
+  }
+
+  // ================================================================ sécurité des ports, inondation MAC, SNMP
+
+  private log(sw: string, text: string): void {
+    const list = (this.state.syslog ??= []);
+    list.push({ at: this.now(), sw, text });
+    if (list.length > 200) list.splice(0, list.length - 200);
+  }
+
+  /** Journal d'un switch (show logging). */
+  logsOf(sw: string): { at: number; sw: string; text: string }[] {
+    return (this.state.syslog ?? []).filter((l) => l.sw === sw);
+  }
+
+  /** Nombre d'adresses MAC sources vues sur un port d'accès (hôtes derrière + inondation). */
+  private macsOnPort(switchId: string, port: string): { count: number; flood: string | null } {
+    const l = this.link(`${switchId}:${port}`);
+    if (!l.up || !l.peer) return { count: 0, flood: null };
+    const [pd] = splitRef(l.peer);
+    const hosts = this.state.hosts[pd] ? [pd] : this.state.switches[pd]?.unmanaged ? this.hostsBehind(switchId, pd, '') : [];
+    const flood = hosts.find((h) => this.state.hosts[h].macFlood && this.state.hosts[h].powered && this.state.hosts[h].nicEnabled) ?? null;
+    return { count: flood ? 9999 : hosts.length, flood };
+  }
+
+  /**
+   * Port-security : si un port reçoit plus d'adresses MAC que le maximum autorisé,
+   * violation → shutdown (err-disabled), restrict (trafic rejeté + journal + trap) ou protect (rejet silencieux).
+   */
+  private applyPortSecurity(): void {
+    for (const [id, sw] of Object.entries(this.state.switches)) {
+      if (sw.unmanaged || sw.rebooting) continue;
+      for (const [port, cfg] of Object.entries(sw.running.ports)) {
+        const ps = cfg.portSecurity;
+        if (!ps?.enabled || cfg.mode !== 'access' || cfg.shutdown || sw.errDisabled.includes(port)) continue;
+        const { count, flood } = this.macsOnPort(id, port);
+        if (count <= ps.maximum) continue;
+        const key = `${id}:${port}:${ps.violation}`;
+        const long = port.replace(/^Fa/, 'FastEthernet').replace(/^Gi/, 'GigabitEthernet');
+        const mac = flood ? '3a1f.9c' + Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0') + '.' + Math.floor(Math.random() * 0xff).toString(16).padStart(2, '0') + '01' : 'inconnue';
+        if (ps.violation === 'shutdown') {
+          sw.errDisabled.push(port);
+          this.state.version++;
+          this.cache = null;
+          this.log(id, `%PM-4-ERR_DISABLE: psecure-violation error detected on ${port}, putting ${port} in err-disable state`);
+          this.log(id, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${long}.`);
+          this.log(id, `%LINK-3-UPDOWN: Interface ${long}, changed state to down`);
+          this.sendTrap(id, 'port-security', `Violation de sécurité sur ${port} (MAC ${mac}) — port désactivé (err-disabled)`, flood ?? undefined);
+        } else if (ps.violation === 'restrict' && !this.psNotified.has(key)) {
+          this.psNotified.add(key);
+          this.log(id, `%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred, caused by MAC address ${mac} on port ${long}.`);
+          this.sendTrap(id, 'port-security', `Violation de sécurité sur ${port} (MAC ${mac}) — trafic rejeté (restrict)`, flood ?? undefined);
+        }
+      }
+    }
+  }
+
+  /** Envoi d'un trap SNMP selon la configuration du switch (si le serveur est joignable). */
+  private sendTrap(switchId: string, kind: string, detail: string, host?: string): void {
+    const snmp = this.state.switches[switchId]?.running.snmp;
+    if (!snmp || !(snmp.traps.includes(kind) || snmp.traps.includes('all'))) return;
+    for (const h of snmp.hosts) {
+      if (this.ping(switchId, h.ip).result !== 'ok') continue;
+      let security: string;
+      if (h.version === '2c') security = `SNMPv2c (communauté « ${h.secName} » en clair)`;
+      else {
+        const u = snmp.users.find((x) => x.name === h.secName);
+        if (!u) continue;
+        const lvl = h.level ?? 'noauth';
+        if (lvl === 'priv' && (!u.auth || !u.priv)) continue;
+        if (lvl === 'auth' && !u.auth) continue;
+        security = lvl === 'priv' ? `SNMPv3 authPriv (${u.auth?.toUpperCase()} + ${u.priv?.toUpperCase()})` : lvl === 'auth' ? `SNMPv3 authNoPriv (${u.auth?.toUpperCase()}, non chiffré)` : 'SNMPv3 noAuthNoPriv (ni authentifié ni chiffré)';
+      }
+      (this.state.traps ??= []).push({ at: this.now(), from: switchId, to: h.ip, kind, detail, security, host });
+    }
+  }
+
+  /**
+   * Switchs dont la table MAC est saturée par une inondation (mode « fail-open » : ils diffusent
+   * toutes les trames sur tous les ports de la VLAN, comme un concentrateur). Clé = switch, valeur = VLAN.
+   */
+  failOpen(): Map<string, Set<number>> {
+    const res = new Map<string, Set<number>>();
+    const now = this.now();
+    for (const h of Object.values(this.state.hosts)) {
+      if (!h.macFlood || !h.powered || !h.nicEnabled) continue;
+      const l = this.link(`${h.id}:${h.nic}`);
+      if (!l.up) continue;
+      // Remonte jusqu'au premier switch d'entreprise
+      let entry: { sw: string; port: string } | null = null;
+      const [pd, pp] = splitRef(l.peer!);
+      if (this.state.switches[pd] && !this.state.switches[pd].unmanaged) entry = { sw: pd, port: pp };
+      else if (this.state.switches[pd]?.unmanaged) {
+        for (const p of Object.keys(this.state.switches[pd].running.ports)) {
+          const ll = this.link(`${pd}:${p}`);
+          if (ll.up && ll.peer && this.state.switches[splitRef(ll.peer)[0]] && !this.state.switches[splitRef(ll.peer)[0]].unmanaged) {
+            entry = { sw: splitRef(ll.peer)[0], port: splitRef(ll.peer)[1] };
+            break;
+          }
+        }
+      }
+      if (!entry) continue;
+      const cfg = this.state.switches[entry.sw].running.ports[entry.port];
+      // Port-security en protect / restrict : les adresses inconnues sont rejetées, pas d'inondation.
+      if (cfg.portSecurity?.enabled && cfg.mode === 'access') continue;
+      const v = cfg.mode === 'access' ? cfg.accessVlan : cfg.nativeVlan;
+      const comp = this.compOf(`sw:${entry.sw}:${v}`);
+      if (comp === null) continue;
+      for (const [node, c] of this.graph().compIds) {
+        if (c !== comp || !node.startsWith('sw:')) continue;
+        const [, sid, vv] = node.split(':');
+        const sw = this.state.switches[sid];
+        if (!sw || sw.unmanaged || sw.rebooting || (sw.camFreshUntil ?? 0) > now) continue;
+        if (!res.has(sid)) res.set(sid, new Set());
+        res.get(sid)!.add(Number(vv));
+      }
+    }
+    return res;
+  }
+
+  /** L'hôte subit-il les effets d'une inondation (réseau saturé) ? */
+  degraded(hostId: string): boolean {
+    const v = this.hostVlan(hostId);
+    if (v === null) return false;
+    const comp = this.compOf(`host:${hostId}`);
+    for (const [sw, vlans] of this.failOpen()) {
+      for (const vv of vlans) if (this.compOf(`sw:${sw}:${vv}`) === comp) return true;
+    }
+    return false;
+  }
+
+  /** Arrêt d'urgence / redémarrage de tous les switchs de la baie. */
+  emergencyStop(): void {
+    for (const sw of Object.values(this.state.switches)) if (!sw.unmanaged) this.startReboot(sw.id);
   }
 
   load(state: NetworkState): void {
@@ -473,9 +613,9 @@ export class Network {
 
     // Même sous-réseau : il faut être dans le même domaine de diffusion (ARP).
     if (sameSubnet(src.ip, targetIp, src.mask)) {
-      if (target && target.comp === src.comp && sameSubnet(target.ip, src.ip, target.mask)) return { result: 'ok', ttl: 128 };
+      if (target && target.comp === src.comp && sameSubnet(target.ip, src.ip, target.mask)) return this.slowIf({ result: 'ok', ttl: 128 }, src.id, target.id);
       const rif = rIfaces.find((r) => r.ip === targetIp && r.comp === src.comp);
-      if (rif) return { result: 'ok', ttl: 255 };
+      if (rif) return this.slowIf({ result: 'ok', ttl: 255 }, src.id, src.id);
       return { result: 'unreachable', from: src.ip };
     }
     if (src.apipa) return { result: 'general' };
@@ -485,14 +625,19 @@ export class Network {
     // Interface du routeur elle-même ?
     if (rIfaces.some((r) => r.router === gw.router && r.ip === targetIp)) return { result: 'ok', ttl: 255 };
     // Internet : tout ce qui n'est pas en adressage privé sort par le pare-feu.
-    if (!isPrivate(targetIp)) return { result: 'ok', ttl: 117 };
+    if (!isPrivate(targetIp)) return this.slowIf({ result: 'ok', ttl: 117 }, src.id, src.id);
     // Le routeur doit avoir une interface dans le sous-réseau de destination, dans le domaine de la cible.
     const out = rIfaces.find((r) => r.router === gw.router && sameSubnet(r.ip, targetIp, r.mask));
     if (!out) return { result: 'unreachable', from: gw.ip };
     if (!target || target.comp !== out.comp || this.graph().loops.has(target.comp)) return { result: 'timeout' };
     // La réponse doit pouvoir revenir : passerelle correcte côté cible.
     if (target.gateway !== out.ip) return { result: 'timeout' };
-    return { result: 'ok', ttl: 127 };
+    return this.slowIf({ result: 'ok', ttl: 127 }, src.id, target.id);
+  }
+
+  private slowIf(r: PingResult, a: string, b: string): PingResult {
+    if (r.result === 'ok' && ((this.state.hosts[a] && this.degraded(a)) || (this.state.hosts[b] && this.degraded(b)))) return { ...r, slow: true };
+    return r;
   }
 
   // ================================================================ switchs
@@ -596,6 +741,10 @@ export class Network {
     const sw = this.state.switches[switchId];
     if (!sw) return;
     sw.rebooting = false;
+    sw.lastReboot = this.now();
+    // Table MAC vide : il faut ~90 s à une inondation pour la saturer de nouveau.
+    sw.camFreshUntil = this.now() + 90000;
+    this.log(switchId, '%SYS-5-RESTART: System restarted --');
     this.changed();
   }
 

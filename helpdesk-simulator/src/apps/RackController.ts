@@ -32,6 +32,7 @@ export class RackController {
   active = false;
   private selected: PortRef | null = null;
   private pendingUnplug: string | null = null;
+  private pendingEmergency = false;
   private color = 'bleu';
   private length = 1;
   private down: { x: number; y: number; lastY: number; moved: boolean; type: string } | null = null;
@@ -46,7 +47,7 @@ export class RackController {
     private tooltip: HTMLElement,
     private toast: Toast,
     private touchUi: () => boolean,
-    private hooks: { usePatch: () => boolean; returnPatch: () => void; openConsole: (sw: string) => void; patchStock: () => number },
+    private hooks: { usePatch: () => boolean; returnPatch: () => void; openConsole: (sw: string) => void; patchStock: () => number; emergencyStop: () => void },
   ) {}
 
   enter(): void {
@@ -88,6 +89,11 @@ export class RackController {
     else if (act === 'cancel') this.escape();
     else if (act === 'unplug' && this.pendingUnplug) this.unplug(this.pendingUnplug);
     else if (act === 'console') return this.hooks.openConsole(val);
+    else if (act === 'emergency') this.pendingEmergency = true;
+    else if (act === 'emergency-ok') {
+      this.pendingEmergency = false;
+      this.hooks.emergencyStop();
+    } else if (act === 'emergency-no') this.pendingEmergency = false;
     sound.play('click');
     this.render();
   }
@@ -287,7 +293,9 @@ export class RackController {
     ).join('');
     const lengths = PATCH_LENGTHS.map((l) => `<button class="btn small${l === this.length ? ' on' : ''}" data-rack="len:${l}">${fmtLen(l)}</button>`).join('');
     let status: string;
-    if (this.pendingUnplug) {
+    if (this.pendingEmergency) {
+      status = `<b>Arrêt d’urgence</b> : tous les commutateurs vont s’éteindre et redémarrer (la configuration non sauvegardée sera perdue). <button class="btn small danger-btn" data-rack="emergency-ok">Confirmer l’arrêt d’urgence</button> <button class="btn small" data-rack="emergency-no">Annuler</button>`;
+    } else if (this.pendingUnplug) {
       status = `${escapeHtml(this.cableInfo(this.pendingUnplug))} <button class="btn small danger-btn" data-rack="unplug">Débrancher</button> <button class="btn small" data-rack="cancel">Annuler</button>`;
     } else if (this.selected) {
       status = `Port <b>${escapeHtml(this.short(this.selected))}</b> sélectionné : ${touch ? 'touchez' : 'cliquez'} le second port. <button class="btn small" data-rack="cancel">Annuler</button>`;
@@ -298,7 +306,7 @@ export class RackController {
     }
     this.hud.setFocusHint(
       `<div class="rackbar">
-        <div class="rackbar-row"><b>Baie réseau</b><span class="rackbar-sep"></span>Cordon : ${colors}<span class="rackbar-sep"></span>${lengths}<span class="rackbar-sep"></span><span class="rackbar-sep"></span>Cordons en stock : <b>${this.hooks.patchStock()}</b><span class="rackbar-sep"></span><button class="btn small" data-rack="console:SW-01">💻 Console SW-01</button><button class="btn small" data-rack="console:SW-02">💻 Console SW-02</button><button class="btn small" data-act="exit-focus">✕ Quitter</button></div>
+        <div class="rackbar-row"><b>Baie réseau</b><span class="rackbar-sep"></span>Cordon : ${colors}<span class="rackbar-sep"></span>${lengths}<span class="rackbar-sep"></span><span class="rackbar-sep"></span>Cordons en stock : <b>${this.hooks.patchStock()}</b><span class="rackbar-sep"></span><button class="btn small" data-rack="console:SW-01">💻 Console SW-01</button><button class="btn small" data-rack="console:SW-02">💻 Console SW-02</button><button class="btn small danger-btn" data-rack="emergency">🛑 Arrêt d’urgence</button><button class="btn small" data-act="exit-focus">✕ Quitter</button></div>
         <div class="rackbar-row rackbar-status">${status}</div>
       </div>`,
     );

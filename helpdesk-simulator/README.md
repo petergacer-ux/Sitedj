@@ -140,19 +140,43 @@ chaque grade débloque des pannes plus complexes. Énergie : le café la remonte
 `switchport port-security [maximum N | violation …]`, `spanning-tree portfast`, `spanning-tree bpduguard enable`,
 `shutdown` / `no shutdown`, `description …`, `vlan N` + `name …`, `no vlan N`, `hostname …`, `ip default-gateway …`,
 `do …`, `exit`, `end`, Ctrl+Z, `show vlan [brief]`, `show interfaces status|trunk|fa0/x`, `show ip interface brief`,
-`show mac address-table`, `show running-config [interface …]`, `show startup-config`, `show version`, `show history`,
+`show mac address-table [count | interface …]`, `show port-security [interface …]`, `show logging`, `show snmp user|group|host`,
+`show running-config [interface …]`, `show startup-config`, `show version`, `show history`,
+`snmp-server community|group … v3 …|user … v3 auth sha … priv aes 128 …|host … version 3 priv …|enable traps [port-security]`,
 `ping`, `copy running-config startup-config`, `write memory`, `reload`.
 Abréviations (`conf t`, `int fa0/5`, `sh vlan br`, `no shut`, `wr`), **Tab**, **?**, ↑/↓ et vrais messages d’erreur IOS.
 L’historique (↑/↓) et l’écran de chaque terminal sont **conservés** quand on ferme la fenêtre : un historique par switch (partagé entre la console et le SSH) et un par poste Windows.
 
-### Les 28 scénarios
+### 🎓 Missions « épreuve BTS » (HelpDesk Pro → Missions BTS)
+
+Des sujets d’examen **transposés dans l’entreprise du jeu**, notés comme à l’épreuve. Chaque dossier mélange :
+des **QCM**, des **réponses rédigées** (corrigées par mots-clés, avec le corrigé affiché), des **tableaux** à remplir,
+des **règles de pare-feu** testées par des flux, et des **actions réelles dans le jeu** vérifiées automatiquement.
+Des **documents** (plan du réseau, extraits de config, sorties de commandes en direct, matrices…) sont consultables à tout moment.
+
+Inspirés du sujet **BTS SIO SISR – U7 Cybersécurité des services informatiques, session 2025 (cas SA Blanca)** :
+
+| Dossier | Contenu | Points |
+|---|---|---|
+| **A — Incident sur le réseau local** | LED des switchs, capture Wireshark (trames à ne pas voir), table MAC saturée (fail-open), propagation par le trunk, RGPD, cloisonnement des serveurs, **priorité ITIL** (à changer dans le ticket), **arrêt d’urgence** de la baie, ARP spoofing vs **MAC flooding**, identification du poste fautif, types d’attaque, **port-security** (shutdown/protect, à configurer), **trap SNMPv3** authPriv (à configurer), test avec **macof** depuis le portable Kali | 46 |
+| **B — Sécurisation du Wi-Fi** | Problèmes de sécurité (DIC) d’un Wi-Fi à clé partagée, arguments pour le portail captif, connexion au pare-feu, **tableau RGPD** (minimisation des données du formulaire), **règles de redirection et de filtrage** du portail captif (éditeur de règles + 11 flux de test) | 34 |
+
+Conseil : jouez les missions en **bac à sable** (pas de chrono). Pour ajouter une mission : un fichier
+`src/data/missions/NN-nom.ts` qui exporte `defineMission({...})` ; elle est chargée et testée automatiquement.
+
+Nouveaux outils utilisés par les missions : onglet **Supervision** (traps SNMP reçus par SRV-01, état des switchs),
+onglet **Kali (audit)** (portable branché sur un port libre : `ip a`, `macof`, `nmap`, `tcpdump`, `macchanger` ; les attaques
+hors périmètre sont refusées), application **Wireshark** sur les postes, **priorité modifiable** dans les tickets (matrice ITIL),
+bouton **🛑 Arrêt d’urgence** dans la vue de la baie, LED orange quand un switch sature.
+
+### Les 29 scénarios
 
 | Grade | Scénarios |
 |---|---|
 | Stagiaire | câble débranché · écran simplement éteint (faux ticket) · écran noir « aucun signal » (HDMI ou écran HS) · compte verrouillé + mot de passe oublié · file d’impression bloquée · toner vide · lecteur S: disparu · profil Outlook corrompu · boîte aux lettres pleine |
 | Technicien N1 | mauvais VLAN · port en shutdown · APIPA (VLAN 1) · groupe AD manquant (+ réouverture de session) · carte réseau désactivée · IP statique erronée · câble défectueux (testeur) · déménagement : prise non brassée · **phishing** (quiz des indices, bloquer, et si quelqu’un clique : réinitialiser le mot de passe) · boîte partagée (groupe AD + Outlook) · poste lent (RAM) · prêt de portable · directeur pressé (priorité très haute, imprimante par défaut) |
 | Technicien N2 | imprimante dans le mauvais VLAN · **boucle réseau** (mini-switch sur deux prises) · **config perdue après redémarrage** (plusieurs tickets, `write memory` obligatoire) · VPN en télétravail (téléphone, groupe GG_VPN) · **nouvel arrivant** (compte AD, brassage, VLAN, poste, session) |
-| Admin réseau | VLAN retirée des VLAN autorisées sur le trunk |
+| Admin réseau | VLAN retirée des VLAN autorisées sur le trunk · **inondation MAC** (carte réseau défectueuse, table MAC saturée) |
 
 **Ajouter un scénario** : créer un fichier `src/data/scenarios/NN-mon-scenario.ts` qui exporte
 `defineScenario({ ... })` (textes, catégorie, priorité, `inject` qui provoque la panne, `isResolved` qui vérifie
@@ -214,9 +238,9 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**124 tests** Vitest :
+**149 tests** Vitest :
 
-- **chaque scénario** (28) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
+- **chaque scénario** (29) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;
 - **CLI IOS** : modes et invites, abréviations, erreurs `^`, `Incomplete`, `Ambiguous`, création auto de VLAN,
   shutdown/no shutdown et messages LINK/LINEPROTO, trunk allowed, err-disable, port-security, `show …`,
@@ -228,4 +252,9 @@ npm test
   `gpupdate`, `net use` (erreurs 5, 53, 85), `ipconfig` (/all, /release, /renew, APIPA, média déconnecté), `ping`
   par nom, `nslookup`, `net user /domain`, `systeminfo`, impression, stock ;
 - **tickets** : SLA, satisfaction, clôture, panne générale multi-tickets, escalade ;
+- **missions BTS** : barème (46 + 34), **chaque corrigé rédigé obtient la totalité des points** (et une réponse hors sujet 0),
+  parcours complet des actions du dossier A (vue baie, priorité, arrêt d’urgence, port-security, SNMPv3, test macof),
+  politique de pare-feu du corrigé validée par les 11 flux, tableau RGPD ;
+- **sécurité réseau** : inondation MAC (fail-open, propagation par trunk, répit après redémarrage), port-security
+  shutdown / protect, traps SNMPv3 (authPriv, erreurs de configuration) ; pare-feu (CIDR, Internet, négation, ordre des règles) ;
 - collisions et horloge.

@@ -125,7 +125,7 @@ export class Rack3D {
   private hoverMarker: THREE.Mesh;
   private selectMarker: THREE.Mesh;
   private ledColor = new THREE.Color();
-  private statusCache: { version: number; status: Map<string, string> } = { version: -1, status: new Map() };
+  private statusCache: { version: number; sec: number; status: Map<string, string> } = { version: -1, sec: -1, status: new Map() };
 
   constructor(ctx: BuildCtx, x: number, z: number, rotY: number) {
     const frame = frameAt(x, z, rotY);
@@ -284,21 +284,30 @@ export class Rack3D {
 
   /** LED : vert = lien, clignotement = activité, orange = problème / redémarrage, éteint = rien. */
   updateLeds(net: Network, t: number): void {
-    if (this.statusCache.version !== net.state.version) {
+    const sec = Math.floor(t);
+    if (this.statusCache.version !== net.state.version || this.statusCache.sec !== sec) {
+      const fo = net.failOpen();
       const status = new Map<string, string>();
       for (const ref of this.ledRefs) {
         if (ref.startsWith('syst:')) {
           const sw = net.state.switches[ref.slice(5)];
-          status.set(ref, sw?.rebooting ? 'boot' : 'ok');
+          status.set(ref, sw?.rebooting ? 'boot' : fo.has(ref.slice(5)) ? 'fault' : 'ok');
           continue;
         }
         const [d, p] = splitRef(ref);
         if (net.state.switches[d]) {
           const sw = net.state.switches[d];
-          status.set(ref, sw.rebooting ? 'boot' : net.portStatus(d, p));
+          let st: string = sw.rebooting ? 'boot' : net.portStatus(d, p);
+          if (st === 'connected' && net.portInLoop(d, p)) st = 'storm';
+          if (st === 'connected' && fo.get(d)) {
+            const cfg = sw.running.ports[p];
+            const v = cfg.mode === 'access' ? cfg.accessVlan : null;
+            if (cfg.mode === 'trunk' || (v !== null && fo.get(d)!.has(v))) st = 'storm';
+          }
+          status.set(ref, st);
         } else status.set(ref, net.link(ref).up ? 'connected' : 'notconnect');
       }
-      this.statusCache = { version: net.state.version, status };
+      this.statusCache = { version: net.state.version, sec, status };
     }
     this.ledRefs.forEach((ref, i) => {
       const st = this.statusCache.status.get(ref);
@@ -310,6 +319,12 @@ export class Rack3D {
           break;
         case 'connected':
           this.ledColor.setHex(flicker ? 0x22ff55 : 0x0b5a1c);
+          break;
+        case 'fault':
+          this.ledColor.setHex(Math.sin(t * 5) > 0 ? 0xff8c00 : 0x2a1800);
+          break;
+        case 'storm':
+          this.ledColor.setHex(Math.sin(t * 40 + i * 2.1) > 0 ? 0xff8c00 : 0x3a2000);
           break;
         case 'boot':
           this.ledColor.setHex(Math.sin(t * 6) > 0 ? 0xffa000 : 0x3a2400);

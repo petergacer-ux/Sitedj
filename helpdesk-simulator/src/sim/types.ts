@@ -137,4 +137,6 @@ export interface OfficeState {
   lastRestockDay: number;
   /** Indicateurs libres utilisés par les scénarios. */
   flags: Record<string, string | number | boolean>;
+  /** Progression des missions « épreuve BTS ». */
+  missions?: Record<string, import('../missions/types').MissionProgress>;
 }

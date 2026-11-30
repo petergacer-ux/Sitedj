@@ -265,9 +265,32 @@ export class IosCli {
         kw(
           'mac',
           'Table MAC',
-          [kw('address-table', 'Adresses MAC apprises', undefined, () => this.showMac())],
+          [
+            kw(
+              'address-table',
+              'Adresses MAC apprises',
+              [
+                kw('count', 'Nombre d’adresses par VLAN', undefined, () => this.showMacCount()),
+                kw('interface', 'Adresses apprises sur un port', this.ifTypeNodes((c) => this.showMac(c.args[0]))),
+                kw('dynamic', 'Entrées dynamiques', undefined, () => this.showMac()),
+              ],
+              () => this.showMac(),
+            ),
+          ],
         ),
         kw('mac-address-table', 'Adresses MAC apprises', undefined, () => this.showMac()),
+        kw(
+          'port-security',
+          'Sécurité des ports',
+          [kw('interface', 'Une interface', this.ifTypeNodes((c) => this.showPortSecurity(c.args[0])))],
+          () => this.showPortSecurity(),
+        ),
+        kw('logging', 'Journal du switch (syslog)', undefined, () => this.showLogging()),
+        kw('snmp', 'Configuration SNMP', [
+          kw('user', 'Utilisateurs SNMPv3', undefined, () => this.showSnmp('user')),
+          kw('group', 'Groupes SNMPv3', undefined, () => this.showSnmp('group')),
+          kw('host', 'Destinataires des traps', undefined, () => this.showSnmp('host')),
+        ], () => this.showSnmp('host')),
         kw('history', 'Historique des commandes', undefined, () => this.history.map((h) => `  ${h}`).join('\n')),
       ];
       if (priv) {
@@ -394,6 +417,11 @@ export class IosCli {
             return '';
           }),
         ]),
+        kw('snmp-server', 'Supprimer toute la configuration SNMP', undefined, () => {
+          delete this.cfg.snmp;
+          this.net.changed();
+          return '';
+        }),
         kw('hostname', 'Nom par défaut', undefined, () => {
           this.cfg.hostname = 'Switch';
           this.net.changed();
@@ -401,6 +429,54 @@ export class IosCli {
         }),
       ]),
       kw('spanning-tree', 'Spanning-tree', [kw('mode', 'Mode', [kw('rapid-pvst', 'Rapid PVST+', undefined, () => ''), kw('pvst', 'PVST+', undefined, () => '')])]),
+      kw('snmp-server', 'Supervision SNMP', [
+        kw('community', 'Communauté SNMPv1/v2c', [
+          arg('WORD', 'Nom de communauté', (t) => /^\S{1,32}$/.test(t), [
+            kw('ro', 'Lecture seule', undefined, (c) => this.snmpCommunity(c.args[0], 'ro')),
+            kw('rw', 'Lecture / écriture', undefined, (c) => this.snmpCommunity(c.args[0], 'rw')),
+          ], (c) => this.snmpCommunity(c.args[0], 'ro')),
+        ]),
+        kw('group', 'Groupe SNMPv3', [
+          arg('WORD', 'Nom du groupe', (t) => /^\S{1,32}$/.test(t), [
+            kw('v3', 'Modèle de sécurité SNMPv3', [
+              kw('noauth', 'Ni authentification ni chiffrement', undefined, (c) => this.snmpGroup(c.args[0], 'noauth')),
+              kw('auth', 'Authentification sans chiffrement', undefined, (c) => this.snmpGroup(c.args[0], 'auth')),
+              kw('priv', 'Authentification et chiffrement', undefined, (c) => this.snmpGroup(c.args[0], 'priv')),
+            ]),
+          ]),
+        ]),
+        kw('user', 'Utilisateur SNMPv3', [
+          arg('WORD', 'Nom d’utilisateur', (t) => /^\S{1,32}$/.test(t), [
+            arg('WORD', 'Groupe', (t) => /^\S{1,32}$/.test(t), [
+              kw('v3', 'SNMPv3', [
+                kw('auth', 'Authentification', [
+                  kw('sha', 'HMAC-SHA', [arg('WORD', 'Mot de passe d’authentification', any, [this.privNode('sha')], (c) => this.snmpUser(c.args, 'sha', null))]),
+                  kw('md5', 'HMAC-MD5 (déconseillé)', [arg('WORD', 'Mot de passe d’authentification', any, [this.privNode('md5')], (c) => this.snmpUser(c.args, 'md5', null))]),
+                ]),
+              ], (c) => this.snmpUser(c.args, null, null)),
+            ]),
+          ]),
+        ]),
+        kw('host', 'Destinataire des traps', [
+          arg('A.B.C.D', 'Adresse du serveur de supervision', (t) => /^\d+\.\d+\.\d+\.\d+$/.test(t), [
+            kw('version', 'Version SNMP', [
+              kw('2c', 'SNMPv2c (communauté en clair)', [arg('WORD', 'Communauté', any, undefined, (c) => this.snmpHost(c.args[0], '2c', null, c.args[1]))]),
+              kw('3', 'SNMPv3', [
+                kw('noauth', 'noAuthNoPriv', [arg('WORD', 'Utilisateur', any, undefined, (c) => this.snmpHost(c.args[0], '3', 'noauth', c.args[1]))]),
+                kw('auth', 'authNoPriv', [arg('WORD', 'Utilisateur', any, undefined, (c) => this.snmpHost(c.args[0], '3', 'auth', c.args[1]))]),
+                kw('priv', 'authPriv', [arg('WORD', 'Utilisateur', any, undefined, (c) => this.snmpHost(c.args[0], '3', 'priv', c.args[1]))]),
+              ]),
+            ]),
+          ]),
+        ]),
+        kw('enable', 'Activer', [
+          kw('traps', 'Activer l’envoi de traps', [
+            kw('port-security', 'Violations de sécurité des ports', undefined, () => this.snmpTraps('port-security')),
+            kw('snmp', 'Traps SNMP standards (linkdown, linkup…)', undefined, () => this.snmpTraps('snmp')),
+            kw('config', 'Changements de configuration', undefined, () => this.snmpTraps('config')),
+          ], () => this.snmpTraps('all')),
+        ]),
+      ]),
       doNode,
       end,
       exitNode('Quitter le mode configuration', () => {
@@ -669,6 +745,123 @@ export class IosCli {
     return proceed();
   }
 
+  // ================================================================ SNMP
+
+  private privNode(auth: 'sha' | 'md5'): Node {
+    return kw('priv', 'Chiffrement', [
+      kw('aes', 'AES', [kw('128', 'AES 128 bits', [arg('WORD', 'Mot de passe de chiffrement', any, undefined, (c) => this.snmpUser(c.args, auth, 'aes'))])]),
+      kw('des', 'DES (obsolète)', [arg('WORD', 'Mot de passe de chiffrement', any, undefined, (c) => this.snmpUser(c.args, auth, 'des'))]),
+    ]);
+  }
+
+  private snmp() {
+    return (this.cfg.snmp ??= { communities: [], groups: [], users: [], hosts: [], traps: [] });
+  }
+
+  private snmpCommunity(name: string, access: 'ro' | 'rw'): string {
+    const s = this.snmp();
+    s.communities = s.communities.filter((c) => c.name !== name).concat({ name, access });
+    this.net.changed();
+    return '';
+  }
+
+  private snmpGroup(name: string, level: 'noauth' | 'auth' | 'priv'): string {
+    const s = this.snmp();
+    s.groups = s.groups.filter((g) => g.name !== name).concat({ name, level });
+    this.net.changed();
+    return '';
+  }
+
+  private snmpUser(args: string[], auth: 'sha' | 'md5' | null, priv: 'aes' | 'des' | null): string {
+    const [name, group, authPw, privPw] = args;
+    const s = this.snmp();
+    if (!s.groups.some((g) => g.name === group)) return `% SNMP: group ${group} does not exist. Create it first with 'snmp-server group ${group} v3 ...'`;
+    if (auth && (authPw ?? '').length < 8) return '% Authentication password must be at least 8 characters';
+    if (priv && (privPw ?? '').length < 8) return '% Privacy password must be at least 8 characters';
+    s.users = s.users.filter((u) => u.name !== name).concat({ name, group, auth, priv });
+    this.net.changed();
+    return '';
+  }
+
+  private snmpHost(ip: string, version: '2c' | '3', level: 'noauth' | 'auth' | 'priv' | null, secName: string): string {
+    const s = this.snmp();
+    s.hosts = s.hosts.filter((h) => h.ip !== ip).concat({ ip, version, level, secName });
+    this.net.changed();
+    return '';
+  }
+
+  private snmpTraps(kind: string): string {
+    const s = this.snmp();
+    if (!s.traps.includes(kind)) s.traps.push(kind);
+    this.net.changed();
+    return '';
+  }
+
+  private showSnmp(what: 'user' | 'group' | 'host'): string {
+    const s = this.cfg.snmp;
+    if (!s) return '%SNMP agent not enabled';
+    if (what === 'user')
+      return s.users
+        .map((u) => `User name: ${u.name}\nEngine ID: 800000090300001B54110001\nstorage-type: nonvolatile        active\nAuthentication Protocol: ${u.auth ? u.auth.toUpperCase() : 'None'}\nPrivacy Protocol: ${u.priv === 'aes' ? 'AES128' : u.priv ? 'DES' : 'None'}\nGroup-name: ${u.group}\n`)
+        .join('\n') || '(aucun utilisateur SNMPv3)';
+    if (what === 'group') return s.groups.map((g) => `groupname: ${g.name.padEnd(28)}security model:v3 ${g.level}`).join('\n') || '(aucun groupe)';
+    return (
+      s.hosts.map((h) => `Notification host: ${h.ip}\tudp-port: 162\ttype: trap\nuser: ${h.secName}\tsecurity model: ${h.version === '2c' ? 'v2c' : `v3 ${h.level}`}\n`).join('\n') +
+      `\nTraps activés : ${s.traps.length ? s.traps.join(', ') : 'aucun'}`
+    );
+  }
+
+  private showPortSecurity(port?: string): string {
+    const ports = Object.entries(this.cfg.ports).filter(([n, p]) => (port ? n === port : p.portSecurity?.enabled));
+    if (port) {
+      const p = this.cfg.ports[port];
+      const ps = p.portSecurity;
+      const st = this.net.portStatus(this.switchId, port);
+      return [
+        `Port Security              : ${ps?.enabled ? 'Enabled' : 'Disabled'}`,
+        `Port Status                : ${st === 'err-disabled' ? 'Secure-shutdown' : ps?.enabled && st === 'connected' ? 'Secure-up' : 'Secure-down'}`,
+        `Violation Mode             : ${ps?.violation ?? 'shutdown'}`,
+        `Maximum MAC Addresses      : ${ps?.maximum ?? 1}`,
+        `Total MAC Addresses        : ${st === 'connected' ? 1 : 0}`,
+        `Security Violation Count   : ${st === 'err-disabled' ? 1 : 0}`,
+      ].join('\n');
+    }
+    const lines = ['Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action', '                (Count)       (Count)          (Count)', '---------------------------------------------------------------------------'];
+    for (const [n, p] of ports) {
+      const err = this.net.portStatus(this.switchId, n) === 'err-disabled';
+      lines.push(`${n.padStart(11)}  ${String(p.portSecurity!.maximum).padStart(13)}  ${String(err ? 0 : 1).padStart(11)}  ${String(err ? 1 : 0).padStart(17)}  ${p.portSecurity!.violation[0].toUpperCase() + p.portSecurity!.violation.slice(1)}`);
+    }
+    lines.push('---------------------------------------------------------------------------', `Max Addresses limit in System (excluding one mac per port) : 8192`);
+    return lines.join('\n');
+  }
+
+  private showLogging(): string {
+    const logs = this.net.logsOf(this.switchId);
+    const head = 'Syslog logging: enabled (0 messages dropped, 0 flushes)\n    Console logging: level debugging\n    Buffer logging:  level debugging\n\nLog Buffer (4096 bytes):';
+    return `${head}\n${logs.map((l) => `*${new Date(l.at).toTimeString().slice(0, 8)}: ${l.text}`).join('\n') || '(vide)'}`;
+  }
+
+  /** Table saturée par une inondation ? */
+  private floodedVlans(): Set<number> | undefined {
+    return this.net.failOpen().get(this.switchId);
+  }
+
+  private showMacCount(): string {
+    const entries = this.net.macTable(this.switchId);
+    const flooded = this.floodedVlans();
+    const lines: string[] = [];
+    const vlans = new Set(entries.map((e) => e.vlan));
+    flooded?.forEach((v) => vlans.add(v));
+    let total = 0;
+    for (const v of [...vlans].sort((a, b) => a - b)) {
+      const n = flooded?.has(v) ? 8192 - entries.filter((e) => e.vlan !== v).length : entries.filter((e) => e.vlan === v).length;
+      total += n;
+      lines.push(`Mac Entries for Vlan ${v}:`, '---------------------------', `Dynamic Address Count  : ${n}`, 'Static  Address Count  : 0', `Total Mac Addresses    : ${n}`, '');
+    }
+    lines.push(`Total Mac Address Space Available: ${Math.max(0, 8192 - total)}`);
+    return lines.join('\n');
+  }
+
   // ================================================================ affichages
 
   private showVlanBrief(): string {
@@ -778,12 +971,42 @@ export class IosCli {
     ].join('\n');
   }
 
-  private showMac(): string {
-    const entries = this.net.macTable(this.switchId);
+  private showMac(port?: string): string {
+    let entries = this.net.macTable(this.switchId);
     const lines = ['          Mac Address Table', '-------------------------------------------', '', 'Vlan    Mac Address       Type        Ports', '----    -----------       --------    -----'];
-    for (const e of entries) lines.push(`${String(e.vlan).padStart(4)}    ${ciscoMac(e.mac)}    DYNAMIC     ${e.port}`);
-    lines.push(`Total Mac Addresses for this criterion: ${entries.length}`);
+    const flooded = this.floodedVlans();
+    let total = entries.length;
+    // Table saturée : des milliers d'adresses MAC aléatoires arrivent par le port de l'équipement fautif
+    // (ou par le trunk sur les autres switchs).
+    const floodPort = flooded ? this.floodPort() : null;
+    if (port) entries = entries.filter((e) => e.port === port);
+    for (const e of entries.slice(0, 12)) lines.push(`${String(e.vlan).padStart(4)}    ${ciscoMac(e.mac)}    DYNAMIC     ${e.port}`);
+    if (flooded && floodPort && (!port || port === floodPort)) {
+      const v = [...flooded][0];
+      for (let i = 0; i < 14; i++) {
+        const r = (n: number) => ((i * 7919 + n * 104729 + this.switchId.length * 31) % 65536).toString(16).padStart(4, '0');
+        lines.push(`${String(v).padStart(4)}    ${r(1).slice(0, 2)}${r(2).slice(0, 2)}.${r(3)}.${r(4)}    DYNAMIC     ${floodPort}`);
+      }
+      lines.push('  ....    ..............    .......     .....');
+      total = port ? 8192 - this.net.macTable(this.switchId).length : 8192;
+    } else total = entries.length;
+    lines.push(`Total Mac Addresses for this criterion: ${total}`);
     return lines.join('\n');
+  }
+
+  /** Port par lequel arrive l'inondation sur ce switch. */
+  private floodPort(): string | null {
+    for (const [port] of Object.entries(this.cfg.ports)) {
+      const l = this.net.link(`${this.switchId}:${port}`);
+      if (!l.up || !l.peer) continue;
+      const [pd] = splitRef(l.peer);
+      const h = this.net.state.hosts[pd];
+      if (h?.macFlood) return port;
+      if (this.net.state.switches[pd]?.unmanaged) return port;
+    }
+    // Sinon : l'inondation arrive par un trunk
+    const trunk = Object.entries(this.cfg.ports).find(([p, c]) => c.mode === 'trunk' && this.net.portStatus(this.switchId, p) === 'connected' && this.net.peerName(`${this.switchId}:${p}`)?.startsWith('SW-'));
+    return trunk?.[0] ?? null;
   }
 
   /** Texte de la running-config (ou d'une config donnée). */
@@ -820,6 +1043,13 @@ export class IosCli {
     for (const [name, p] of Object.entries(cfg.ports).sort((a, b) => cmpIf(a[0], b[0]))) ifBlock(name, p);
     out.push('interface Vlan1', ' no ip address', ' shutdown', '!');
     if (cfg.mgmt) out.push(`interface Vlan${cfg.mgmt.vlan}`, ` ip address ${cfg.mgmt.ip} ${cfg.mgmt.mask}`, '!', `ip default-gateway ${cfg.mgmt.gateway}`);
+    if (cfg.snmp) {
+      for (const c of cfg.snmp.communities) out.push(`snmp-server community ${c.name} ${c.access.toUpperCase()}`);
+      for (const g of cfg.snmp.groups) out.push(`snmp-server group ${g.name} v3 ${g.level}`);
+      for (const t of cfg.snmp.traps) out.push(t === 'all' ? 'snmp-server enable traps' : `snmp-server enable traps ${t}`);
+      for (const h of cfg.snmp.hosts) out.push(`snmp-server host ${h.ip} version ${h.version}${h.level ? ` ${h.level}` : ''} ${h.secName}`);
+      out.push('!');
+    }
     out.push('ip http server', '!', 'line con 0', 'line vty 0 4', ' login', 'line vty 5 15', ' login', '!', 'end');
     const body = out.join('\n');
     return `Building configuration...\n\nCurrent configuration : ${body.length} bytes\n${body}`;

@@ -15,6 +15,10 @@ import { PRIORITY_NAMES, STATUS_NAMES, type Ticket, type TicketStatus } from '..
 import { el, escapeHtml } from '../ui/dom';
 import { buildAdConsole } from './AdConsole';
 import { buildSwitchConsole } from './SwitchConsole';
+import { buildMissionsApp, type MissionsDeps } from './MissionsApp';
+import { createTerminal, terminalStore } from './Terminal';
+import { KaliShell } from '../sim/KaliShell';
+import { PRIORITY_NAMES as PN, SLA_MINUTES } from '../tickets/types';
 
 export interface HelpdeskDeps {
   tickets: TicketSystem;
@@ -30,9 +34,12 @@ export interface HelpdeskDeps {
   toast: (text: string, kind?: 'ok' | 'warn' | 'error' | 'info') => void;
   /** Ouvre directement un ticket (depuis une notification). */
   openTicket?: number;
+  missions: MissionsDeps;
+  /** Onglet à ouvrir. */
+  openTab?: string;
 }
 
-type Tab = 'tickets' | 'ad' | 'parc' | 'prets' | 'ssh' | 'kb' | 'stats' | 'sandbox';
+type Tab = 'tickets' | 'ad' | 'parc' | 'prets' | 'ssh' | 'kb' | 'stats' | 'sandbox' | 'missions' | 'supervision' | 'kali';
 
 const FOLLOWUPS = [
   'Bonjour, j’ai bien pris en compte votre demande, je passe à votre bureau dans quelques minutes.',
@@ -69,7 +76,7 @@ function fmtDuration(min: number): string {
 
 export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
   const root = el('div', { class: 'glpi' });
-  let tab: Tab = 'tickets';
+  let tab: Tab = (d.openTab as Tab) ?? 'tickets';
   let filter: 'all' | TicketStatus | 'done' = 'all';
   let current: number | null = d.openTicket ?? null;
   let sshHost: string | null = null;
@@ -80,6 +87,9 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
     ['parc', '🖥️ Parc informatique'],
     ['prets', '💼 Prêts de matériel'],
     ['ssh', '🔐 Terminal SSH'],
+    ['supervision', '📡 Supervision'],
+    ['kali', '🐉 Kali (audit)'],
+    ['missions', '🎓 Missions BTS'],
     ['kb', '📚 Base de connaissances'],
     ['stats', '📊 Statistiques'],
   ];
@@ -161,7 +171,7 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
           <div><span>Demandeur</span><b>${escapeHtml(u ? `${u.firstName} ${u.lastName}` : t.requester)} (${u?.service ?? ''})</b></div>
           <div><span>Bureau / poste</span><b>${t.desk} · ${t.host}</b></div>
           <div><span>Catégorie</span><b>${t.category}</b></div>
-          <div><span>Priorité</span><b><span class="prio p${t.priority}">${PRIORITY_NAMES[t.priority]}</span></b></div>
+          <div><span>Priorité (impact × urgence)</span><b>${closed ? `<span class="prio p${t.priority}">${PRIORITY_NAMES[t.priority]}</span>` : `<select id="t-prio" class="prio-sel p${t.priority}">${([4, 3, 2, 1] as const).map((p) => `<option value="${p}" ${p === t.priority ? 'selected' : ''}>${PN[p]} (P${5 - p})</option>`).join('')}</select>`}</b></div>
           <div><span>Ouvert le</span><b>${fmtAbs(t.openedAt)} ${t.channel === 'phone' ? '(téléphone)' : t.channel === 'visit' ? '(visite)' : ''}</b></div>
           <div><span>SLA</span><b class="${!closed && rem < 0 ? 'red-t' : ''}">${closed ? (t.slaMissed ? 'dépassé' : 'respecté') : rem < 0 ? `dépassé de ${fmtDuration(-rem)}` : `${fmtDuration(rem)} restantes`}</b></div>
         </div>
@@ -197,6 +207,14 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
         }
       </div>`;
     const q = <T extends HTMLElement>(s: string) => main.querySelector<T>(s)!;
+    main.querySelector('#t-prio')?.addEventListener('change', (e) => {
+      const v = Number((e.target as HTMLSelectElement).value) as 1 | 2 | 3 | 4;
+      const before = PN[t.priority];
+      t.priority = v;
+      t.slaMinutes = SLA_MINUTES[v];
+      d.tickets.addFollowup(t.id, 'Système', `Priorité modifiée : ${before} → ${PN[v]} (SLA ${SLA_MINUTES[v] / 60} h)`, 'system', d.now());
+      render();
+    });
     main.querySelector('#follow-pre')?.addEventListener('change', (e) => (q<HTMLTextAreaElement>('#follow-text').value = (e.target as HTMLSelectElement).value));
     main.querySelector('#solve-pre')?.addEventListener('change', (e) => (q<HTMLTextAreaElement>('#solve-text').value = (e.target as HTMLSelectElement).value));
     main.querySelectorAll<HTMLElement>('[data-act]').forEach((b) =>
@@ -337,6 +355,76 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
     }
   };
 
+  // ------------------------------------------------------------------ supervision
+  const renderSupervision = () => {
+    const traps = [...(d.net.state.traps ?? [])].reverse();
+    const fo = d.net.failOpen();
+    const sws = Object.values(d.net.state.switches).filter((x) => !x.unmanaged);
+    main.innerHTML = `${header('Supervision (SRV-01)')}<div class="glpi-pad">
+      <div class="kpis">${sws
+        .map((sw) => {
+          const state = sw.rebooting ? '🟠 redémarrage' : fo.has(sw.id) ? '🔴 table MAC saturée' : sw.errDisabled.length ? `🟠 ${sw.errDisabled.length} port(s) err-disabled` : '🟢 OK';
+          return `<div class="kpi"><b style="font-size:16px">${sw.running.hostname}</b><span>${sw.running.mgmt?.ip ?? ''} · ${state}</span></div>`;
+        })
+        .join('')}</div>
+      <h3>Traps SNMP reçus (UDP/162)</h3>
+      <table class="gtable"><thead><tr><th>Heure</th><th>Source</th><th>Type</th><th>Message</th><th>Sécurité du message</th></tr></thead><tbody>
+      ${traps.map((t) => `<tr><td>${new Date(t.at).toLocaleTimeString('fr-FR')}</td><td>${t.from}</td><td>${t.kind}</td><td>${escapeHtml(t.detail)}</td><td>${t.security.includes('authPriv') ? '🔒 ' : '⚠️ '}${escapeHtml(t.security)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Aucun trap reçu. Les switchs doivent être configurés (snmp-server host… / enable traps…).</td></tr>'}
+      </tbody></table></div>`;
+    const timer = setInterval(() => {
+      if (!main.isConnected || tab !== 'supervision') return clearInterval(timer);
+      if ((d.net.state.traps ?? []).length !== traps.length) renderSupervision();
+    }, 1500);
+  };
+
+  // ------------------------------------------------------------------ Kali Linux (portable d'audit)
+  const kali = new KaliShell(d.net);
+  const renderKali = () => {
+    const free: string[] = [];
+    for (const sw of Object.values(d.net.state.switches)) {
+      if (sw.unmanaged) continue;
+      for (const p of Object.keys(sw.running.ports)) {
+        const ref = `${sw.id}:${p}`;
+        if (!d.net.cableAt(ref) || d.net.cableAt(ref)?.a === 'KALI:eth0') free.push(ref);
+      }
+    }
+    const at = kali.pluggedTo;
+    main.innerHTML = `${header('Portable d’audit — Kali Linux')}<div class="glpi-pad ssh-pad">
+      <div class="ssh-bar">🔌 Brancher le portable (cordon rouge, dans la baie) sur :
+        <select id="kali-port">${free.map((r) => `<option ${r === at ? 'selected' : ''}>${r}</option>`).join('')}</select>
+        <button class="gbtn primary" data-act="kali-plug">Brancher</button><button class="gbtn" data-act="kali-unplug">Débrancher</button>
+        <span class="muted">${at ? `Branché sur ${at}` : 'Non branché'}</span></div>
+      <p class="muted">Audit autorisé par la direction (lettre de mission) : uniquement pour tester la sécurité des ports. Tapez « help ».</p>
+      <div class="ssh-term"></div></div>`;
+    const term = createTerminal({
+      theme: 'cmd',
+      store: terminalStore('kali'),
+      banner: 'Kali GNU/Linux Rolling — portable d’audit (Impact Informatique)\n',
+      prompt: () => '└─$ ',
+      exec: (line) => {
+        const out = kali.exec(line);
+        if (/^\s*(sudo\s+)?macof/.test(line) && d.net.state.hosts['KALI']?.macFlood) {
+          setTimeout(() => {
+            kali.stopFlood();
+          }, 15000);
+        }
+        return { out, clear: /^\s*clear\s*$/.test(line) };
+      },
+    });
+    main.querySelector('.ssh-term')!.append(term.root);
+    term.focus();
+    main.querySelector('[data-act="kali-plug"]')!.addEventListener('click', () => {
+      const err = kali.plug(main.querySelector<HTMLSelectElement>('#kali-port')!.value);
+      d.toast(err ?? 'Portable d’audit branché.', err ? 'error' : 'ok');
+      renderKali();
+    });
+    main.querySelector('[data-act="kali-unplug"]')!.addEventListener('click', () => {
+      kali.unplug();
+      d.net.changed();
+      renderKali();
+    });
+  };
+
   // ------------------------------------------------------------------ base de connaissances
   const renderKb = () => {
     const seen = new Set(d.tickets.state.tickets.map((t) => t.scenario));
@@ -442,7 +530,12 @@ SW-01 : .99.2   SW-02 : .99.3</pre></div></div></details>
     else if (tab === 'ssh') renderSsh();
     else if (tab === 'kb') renderKb();
     else if (tab === 'stats') renderStats();
-    else renderSandbox();
+    else if (tab === 'supervision') renderSupervision();
+    else if (tab === 'kali') renderKali();
+    else if (tab === 'missions') {
+      main.innerHTML = header('Missions BTS');
+      main.append(buildMissionsApp(d.missions));
+    } else renderSandbox();
   };
 
   // Mise à jour en temps réel quand un ticket arrive / change (sauf pendant la saisie).

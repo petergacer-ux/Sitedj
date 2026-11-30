@@ -44,6 +44,19 @@ export interface SwitchConfig {
   ports: Record<string, SwitchPortConfig>;
   /** Interface de management (SVI). */
   mgmt: { vlan: number; ip: string; mask: string; gateway: string } | null;
+  /** Supervision SNMP (absente = SNMP non configuré). */
+  snmp?: SnmpConfig;
+}
+
+export type SnmpLevel = 'noauth' | 'auth' | 'priv';
+
+export interface SnmpConfig {
+  communities: { name: string; access: 'ro' | 'rw' }[];
+  groups: { name: string; level: SnmpLevel }[];
+  users: { name: string; group: string; auth: 'sha' | 'md5' | null; priv: 'aes' | 'des' | null }[];
+  hosts: { ip: string; version: '2c' | '3'; level: SnmpLevel | null; secName: string }[];
+  /** Traps activés (« all » = snmp-server enable traps sans argument). */
+  traps: string[];
 }
 
 export interface SwitchState {
@@ -56,6 +69,10 @@ export interface SwitchState {
   rebooting: boolean;
   /** Petit switch « perso » non administrable (pas de CLI). */
   unmanaged?: boolean;
+  /** Fin du dernier redémarrage (ms). */
+  lastReboot?: number;
+  /** Jusqu'à quand la table MAC fraîchement vidée n'est pas encore saturée (ms). */
+  camFreshUntil?: number;
 }
 
 export interface RouterSubif {
@@ -92,6 +109,8 @@ export interface HostState {
   nicEnabled: boolean;
   powered: boolean;
   ip: IpConfig;
+  /** Émet des trames avec des adresses MAC sources aléatoires (carte défectueuse, macof). */
+  macFlood?: boolean;
 }
 
 export interface DhcpScope {
@@ -114,6 +133,22 @@ export interface NetworkState {
   cables: Cable[];
   dhcp: { server: string; scopes: DhcpScope[]; leases: Record<string, string> };
   nextCableId: number;
+  /** Journal (syslog) des switchs. */
+  syslog?: { at: number; sw: string; text: string }[];
+  /** Traps SNMP reçus par le serveur de supervision. */
+  traps?: TrapRecord[];
+}
+
+export interface TrapRecord {
+  at: number;
+  from: string;
+  to: string;
+  kind: string;
+  detail: string;
+  /** Équipement à l'origine de l'évènement. */
+  host?: string;
+  /** Niveau de sécurité du message : v3 authPriv / authNoPriv / noAuthNoPriv, ou v2c (communauté en clair). */
+  security: string;
 }
 
 /** Résultat « ipconfig » d'un hôte. */
