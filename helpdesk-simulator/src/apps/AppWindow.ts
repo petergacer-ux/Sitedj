@@ -3,6 +3,10 @@
  * console AD, terminal…). Une seule fenêtre ouverte à la fois.
  */
 import { el, escapeHtml } from '../ui/dom';
+import { applyPos, makeDraggable, type DragPos } from '../ui/drag';
+
+/** Position des grandes fenêtres, par titre (conservée pendant la partie). */
+const positions = new Map<string, DragPos>();
 
 export interface AppOptions {
   title: string;
@@ -37,6 +41,10 @@ export class AppWindow {
     const body = el('div', { class: 'app-body' }, [content]);
     win.append(bar, body);
     this.root.append(win);
+    // Déplaçable par la barre de titre ; la position est mémorisée par type de fenêtre.
+    const key = opts.title.split(' — ')[0];
+    applyPos(win, positions.get(key));
+    makeDraggable(win, bar, this.root, (pos) => (pos ? positions.set(key, pos) : positions.delete(key)));
     this.root.classList.remove('hidden');
     this.isOpen = true;
   }

@@ -12,6 +12,7 @@ import { formatTime } from '../state/clock';
 import { el, escapeHtml } from '../ui/dom';
 import { createTerminal, terminalStore } from './Terminal';
 import { captureFor } from '../sim/capture';
+import { applyPos, makeDraggable, type DragPos } from '../ui/drag';
 
 export interface DesktopDeps {
   office: Office;
@@ -52,6 +53,8 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   let queueOpen: string | null = null;
   const shell = new WindowsShell(d.office, host);
   let term: ReturnType<typeof createTerminal> | null = null;
+  /** Position de chaque fenêtre déplacée (conservée pendant la session sur ce poste). */
+  const positions: Partial<Record<AppId, DragPos>> = {};
 
   const pc = () => d.office.pc(host)!;
   const user = () => d.office.user(pc().user);
@@ -236,6 +239,16 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     else if (app === 'printers') area.innerHTML = win('Imprimantes et scanners', printers(), true);
     else if (app === 'devices') area.innerHTML = win('Gestionnaire de périphériques', devices());
     else if (app === 'wireshark') area.innerHTML = win('Wireshark — capture sur Ethernet', wireshark(), true);
+    const w = area.querySelector<HTMLElement>('.win-window');
+    const title = area.querySelector<HTMLElement>('.win-title');
+    if (w && title) {
+      const id = app;
+      applyPos(w, positions[id]);
+      makeDraggable(w, title, area as HTMLElement, (pos) => {
+        if (pos) positions[id] = pos;
+        else delete positions[id];
+      });
+    }
     area.querySelector('[data-act="close-app"]')?.addEventListener('click', () => {
       app = null;
       term = null;
