@@ -32,6 +32,8 @@ export interface DesktopDeps {
   minutes: () => number;
   toast: (text: string, kind?: 'ok' | 'warn' | 'error' | 'info') => void;
   onReboot: (host: string) => void;
+  /** Application web de l'entreprise ouverte dans Edge (poste du technicien : HelpDesk Pro). */
+  webApp?: { title: string; url: string; build: () => HTMLElement; autoOpen?: boolean };
 }
 
 type AppId =
@@ -51,7 +53,8 @@ type AppId =
   | 'control'
   | 'mailcpl'
   | 'wireshark'
-  | 'run';
+  | 'run'
+  | 'web';
 
 interface WinState {
   id: AppId;
@@ -91,6 +94,7 @@ const APPS: Record<AppId, AppDef> = {
   mailcpl: { title: 'Courrier', icon: 'outlook', w: 400, h: 330, dialog: true },
   wireshark: { title: 'Capture en cours de Ethernet', icon: 'wireshark', w: 0.94, h: 0.9 },
   run: { title: 'Exécuter', icon: 'run', w: 410, h: 210, dialog: true },
+  web: { title: 'Microsoft Edge', icon: 'edge', w: 0.94, h: 0.92 },
 };
 
 const PHISH_CLUES: { id: string; label: string; real: boolean }[] = [
@@ -112,6 +116,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   root.tabIndex = -1;
   const shell = new WindowsShell(d.office, host);
   let term: ReturnType<typeof createTerminal> | null = null;
+  let webEl: HTMLElement | null = null;
 
   // ---------------------------------------------------------------- état de l'interface
   let loginMode: 'tile' | 'other' | 'change' = 'tile';
@@ -390,6 +395,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   // ---------------------------------------------------------------- bureau
   const DESK_ICONS: { id: string; icon: string; label: string; open: () => void; shortcut?: boolean }[] = [
+    ...(d.webApp ? [{ id: 'web', icon: 'edge', label: d.webApp.title, open: () => openApp('web'), shortcut: true }] : []),
     { id: 'thispc', icon: 'thispc', label: 'Ce PC', open: () => openExplorer(null) },
     { id: 'recycle', icon: 'recycle', label: 'Corbeille', open: () => openExplorer('shell:recycle') },
     { id: 'network', icon: 'network', label: 'Réseau', open: () => openExplorer('shell:network') },
@@ -551,6 +557,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       return `${pr?.name ?? queueOpen}${pr?.stuck ? ' - Erreur' : ''}`;
     }
     if (id === 'cmd') return `${APPS.cmd.title}`;
+    if (id === 'web' && d.webApp) return `${d.webApp.title} et 2 pages de plus - Profil 1 - Microsoft Edge`;
     return APPS[id].title;
   };
   const winIcon = (id: AppId) => (id === 'explorer' ? explorerUi.icon() : id === 'viewer' && viewer ? viewerApp(viewer.node.name).icon : APPS[id].icon);
@@ -683,6 +690,21 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     if (ic) ic.innerHTML = ico(winIcon(id), 16);
     if (id === 'viewer' && viewer) e.dataset.vw = viewerApp(viewer.node.name).cls;
     const body = e.querySelector<HTMLElement>('.w10-wb')!;
+    if (id === 'web' && d.webApp) {
+      if (!body.querySelector('.edge')) {
+        webEl ??= d.webApp.build();
+        body.innerHTML = `<div class="edge"><div class="edge-tabs"><div class="edge-tab on">${ico('edge', 14)}<span>${escapeHtml(d.webApp.title)}</span><i>✕</i></div><div class="edge-tab">${ico('outlook', 14)}<span>Outlook – entreprise.fr</span><i>✕</i></div><div class="edge-tab">${ico('server', 14)}<span>SRV-01 – Supervision</span><i>✕</i></div><span class="edge-new">＋</span></div>
+          <div class="edge-bar"><button>${ico('back', 14)}</button><button disabled>${ico('forward', 14)}</button><button data-edge="reload">${ico('refresh', 14)}</button><div class="edge-url">${ico('lock', 12)}<span>${escapeHtml(d.webApp.url)}</span></div><span class="edge-ext">☆</span><span class="edge-ext">⋯</span></div>
+          <div class="edge-fav"><span>📁 Support</span><span>⭐ HelpDesk Pro</span><span>🌐 Intranet</span><span>📘 Doc Cisco</span><span>🗄️ NAS-01</span></div><div class="edge-page"></div></div>`;
+        body.querySelector('.edge-page')!.append(webEl);
+        body.querySelector('[data-edge="reload"]')?.addEventListener('click', () => d.toast('Page actualisée.', 'info'));
+        // les raccourcis clavier tapés dans la page web ne doivent pas atteindre le jeu
+        body.addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        });
+      }
+      return;
+    }
     if (id === 'cmd') {
       if (!body.querySelector('.term')) {
         term ??= createTerminal({
@@ -730,13 +752,13 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   /** Redessine toutes les fenêtres (sauf la console) — l'état du poste a pu changer. */
   const refreshAll = () => {
-    for (const w of wins) if (w.id !== 'cmd') renderBody(w.id);
+    for (const w of wins) if (w.id !== 'cmd' && w.id !== 'web') renderBody(w.id);
     const tray = root.querySelector('.tray-net-slot');
     if (tray) tray.innerHTML = trayNetIcon();
   };
 
   // ---------------------------------------------------------------- barre des tâches
-  const PINNED: AppId[] = ['explorer', 'outlook'];
+  const PINNED: AppId[] = d.webApp ? ['web', 'explorer', 'outlook'] : ['explorer', 'outlook'];
   const renderTaskbar = () => {
     const tb = root.querySelector<HTMLElement>('.w10-taskbar');
     if (!tb) return;
@@ -881,6 +903,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   // ---------------------------------------------------------------- catalogue (Démarrer, recherche, Exécuter)
   type Entry = { label: string; kind: string; icon: string; kw: string[]; run: () => void };
   const CATALOG: Entry[] = [
+    ...(d.webApp ? [{ label: d.webApp.title, kind: 'Application web (Microsoft Edge)', icon: 'edge', kw: ['edge', 'navigateur', 'internet', 'helpdesk', 'glpi', 'ticket', 'tickets'], run: () => openApp('web') }] : []),
     { label: 'Invite de commandes', kind: 'Application', icon: 'cmd', kw: ['cmd', 'cmd.exe', 'invite', 'commande', 'console', 'terminal', 'powershell', 'ipconfig', 'ping'], run: () => openApp('cmd') },
     { label: 'Explorateur de fichiers', kind: 'Application', icon: 'folder', kw: ['explorer', 'explorateur', 'fichiers', 'ce pc', 'dossier', 'lecteur'], run: () => openExplorer(null) },
     { label: 'Bloc-notes', kind: 'Application', icon: 'notepad', kw: ['notepad', 'bloc-notes', 'bloc', 'texte'], run: () => openNotepadNew() },
@@ -1740,6 +1763,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   const APP_HTML: Record<AppId, () => string> = {
     cmd: () => '',
+    web: () => '',
     explorer: () => explorerUi.html(),
     notepad: notepadHtml,
     viewer: viewerHtml,
@@ -2475,6 +2499,9 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     }
   }, 2000);
 
+  if (d.webApp?.autoOpen) {
+    wins.push({ id: 'web', x: 20, y: 10, w: 900, h: 560, min: false, max: true });
+  }
   render();
   return root;
 }

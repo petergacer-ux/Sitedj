@@ -136,7 +136,7 @@ export class World {
     I.register({
       id: 'my-pc',
       object: mine.pc,
-      label: () => 'E — Utiliser le PC (HelpDesk Pro)',
+      label: () => 'E — Utiliser mon PC (Windows · HelpDesk Pro)',
       onInteract: () => A.useMyPc({ pos: mine.screenViewPos, look: mine.screenCenter }),
     });
     I.register({ id: 'tower:HD-01', object: mine.tower, label: () => 'E — Arrière de l’unité centrale', onInteract: () => A.useTower('HD-01', MY_DESK.pcName), maxDistance: 1.8 });

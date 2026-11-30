@@ -511,7 +511,17 @@ export class Game {
 
   private openHelpdesk(view: FocusView, openTicket?: number): void {
     this.tutorial.flags.add('helpdesk-open');
-    void this.openApp(view, { title: 'HelpDesk Pro — Gestion des tickets', icon: '🎫', theme: 'theme-glpi' }, () => buildHelpdeskPro(this.helpdeskDeps(openTicket)));
+    void this.openApp(view, { title: `${MY_DESK.pcName} — Windows 10 Professionnel`, icon: '🪟', theme: 'theme-windows' }, () =>
+      buildUserDesktop({
+        office: this.office,
+        net: this.net,
+        desk: { id: 'HD-01', pcName: MY_DESK.pcName, userId: 'tech.helpdesk' },
+        minutes: () => this.state.clock.minutes,
+        toast: (t, k) => this.state.toast(t, k ?? 'info'),
+        onReboot: () => sound.play('click'),
+        webApp: { title: 'HelpDesk Pro', url: 'https://helpdesk.entreprise.local/front/central.php', build: () => buildHelpdeskPro(this.helpdeskDeps(openTicket)), autoOpen: true },
+      }),
+    );
   }
 
   private openStock(fromShelf: boolean): void {
