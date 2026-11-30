@@ -111,3 +111,18 @@ export function buildStandingNpc(look: { shirt: number; skin: number; hair: numb
   g.add(bubble);
   return { group: g, head, phase: Math.random() * 10 };
 }
+
+/**
+ * Pose (ou retire) une photo sur la face avant de la tête d'un PNJ.
+ * La tête regarde vers -z local ; la photo est un plan juste devant le visage.
+ */
+export function setNpcFace(npc: NpcBuild, texture: THREE.Texture | null): void {
+  const old = npc.head.getObjectByName('face-photo');
+  if (old) npc.head.remove(old);
+  if (!texture) return;
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.28), new THREE.MeshLambertMaterial({ map: texture }));
+  plane.name = 'face-photo';
+  plane.position.set(0, 0.165, -0.1225);
+  plane.rotation.y = Math.PI;
+  npc.head.add(plane);
+}

@@ -28,7 +28,7 @@ import { Rack3D } from './Rack3D';
 import { makeLabel } from './labels';
 import { C, mat } from './materials';
 import { ModelLoader } from './ModelLoader';
-import { animateNpc, buildSeatedNpc, buildStandingNpc, type NpcBuild } from './npc';
+import { animateNpc, buildSeatedNpc, buildStandingNpc, setNpcFace, type NpcBuild } from './npc';
 import type { Office } from '../sim/Office';
 import { ScreenManager } from './ScreenManager';
 import { StaticBatcher } from './StaticBatcher';
@@ -74,6 +74,12 @@ export class World {
   /** PNJ assis par login (pour les cacher quand ils se lèvent). */
   private seated = new Map<string, NpcBuild>();
   private visitor: { user: string; npc: NpcBuild } | null = null;
+  /** Pivots des PNJ assis (rotation du fauteuil). */
+  private pivots = new Map<string, THREE.Group>();
+  /** PNJ avec qui on parle et position du joueur (pour qu'il se tourne vers lui). */
+  talkingTo: { id: string; x: number; z: number } | null = null;
+  /** Photos personnalisées des visages (par login, ou « boss »). */
+  private faces = new Map<string, THREE.Texture>();
   private boss!: NpcBuild;
   private miniSwitch!: THREE.Group;
   private time = 0;
@@ -174,7 +180,13 @@ export class World {
       }
       if (user) {
         const npc = buildSeatedNpc(user);
-        desk.root.add(npc.group);
+        // Pivot au centre de la chaise : le PNJ pivote sur son fauteuil pour vous parler.
+        const pivot = new THREE.Group();
+        pivot.position.set(0, 0, 0.62);
+        npc.group.position.z = -0.62;
+        pivot.add(npc.group);
+        desk.root.add(pivot);
+        this.pivots.set(user.id, pivot);
         this.npcs.push(npc);
         this.seated.set(user.id, npc);
         I.register({ id: `npc:${user.id}`, object: npc.group, label: () => `E — Parler à ${user.firstName}`, onInteract: () => A.talkTo(user) });
@@ -359,6 +371,8 @@ export class World {
     const seated = this.seated.get(user.id);
     if (seated) seated.group.visible = false;
     const npc = buildStandingNpc(user, `visitor:${user.id}`);
+    const face = this.faces.get(user.id);
+    if (face) setNpcFace(npc, face);
     npc.group.position.set(5.2, 0, 4.4);
     npc.group.rotation.y = -0.5;
     this.root.add(npc.group);
@@ -377,6 +391,22 @@ export class World {
 
   get visitorUser(): string | null {
     return this.visitor?.user ?? null;
+  }
+
+  /** Applique (ou retire) une photo sur le visage d'un personnage. */
+  setFace(id: string, dataUrl: string | null): void {
+    const apply = (tex: THREE.Texture | null) => {
+      if (tex) this.faces.set(id, tex);
+      else this.faces.delete(id);
+      const npc = id === 'boss' ? this.boss : this.seated.get(id);
+      if (npc) setNpcFace(npc, tex);
+      if (this.visitor?.user === id) setNpcFace(this.visitor.npc, tex);
+    };
+    if (!dataUrl) return apply(null);
+    new THREE.TextureLoader().load(dataUrl, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      apply(tex);
+    });
   }
 
   /** Affiche la bulle « ! » au-dessus du chef. */
@@ -408,5 +438,20 @@ export class World {
     }
     for (const d of this.doors) d.update(dt);
     for (const n of this.npcs) animateNpc(n, this.time);
+    // Le PNJ à qui on parle pivote sur sa chaise vers le joueur ; les autres reviennent face à leur écran.
+    const v = new THREE.Vector3();
+    this.pivots.forEach((pivot, id) => {
+      let target = 0;
+      if (this.talkingTo?.id === id) {
+        v.set(this.talkingTo.x, 0, this.talkingTo.z);
+        pivot.parent!.worldToLocal(v);
+        const dx = v.x - pivot.position.x;
+        const dz = v.z - pivot.position.z;
+        target = Math.atan2(-dx, -dz);
+      }
+      let diff = target - pivot.rotation.y;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      pivot.rotation.y += diff * Math.min(1, dt * 4);
+    });
   }
 }

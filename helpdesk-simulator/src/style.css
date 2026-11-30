@@ -572,3 +572,12 @@ body.touch .tuto { top: 120px; bottom: auto; width: 280px; font-size: 12px; }
 .win-window.dragged { pointer-events: auto; max-height: none; }
 .app-window.dragged { animation: none; }
 .win-title, .app-titlebar { user-select: none; -webkit-user-select: none; }
+/* Personnalisation des visages */
+.face-panel { width: min(620px, 100%); text-align: left; }
+.face-panel h2 { text-align: center; }
+.face-file { display: inline-block; margin: 6px 0; cursor: pointer; }
+.face-edit { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.face-edit canvas { width: 175px; height: 196px; border-radius: 10px; border: 3px solid #ffd54f; background: #d9b49a; }
+.face-sliders { flex: 1; min-width: 220px; }
+.face-msg { color: #a5d6a7; font-weight: 600; text-align: center; }
+.face-buttons { max-width: none; }

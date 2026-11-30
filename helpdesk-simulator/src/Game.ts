@@ -42,6 +42,7 @@ import type { Channel, ScenarioDef, ScenarioTarget, Ticket } from './tickets/typ
 import { DialogBox, type DialogChoice } from './ui/DialogBox';
 import { el } from './ui/dom';
 import { Hotbar } from './ui/Hotbar';
+import { FaceEditor, loadFaces } from './ui/FaceEditor';
 import { Hud } from './ui/Hud';
 import { MapView } from './ui/MapView';
 import { Menus } from './ui/Menus';
@@ -90,6 +91,7 @@ export class Game {
   private hotbar: Hotbar;
   private held: HeldItem;
   private tutorial: Tutorial;
+  private faceEditor!: FaceEditor;
   private fps: HTMLElement;
 
   /** Moteur réseau : source de vérité du câblage, des switchs et des adresses IP. */
@@ -168,8 +170,14 @@ export class Game {
         onSettings: (s) => this.applySettings(s),
         onQuitToTitle: () => this.quitToTitle(),
         onNextDay: () => this.nextDay(),
+        onFaces: () => this.faceEditor.open(),
       },
       hasSave,
+    );
+    this.faceEditor = new FaceEditor(
+      uiLayer,
+      (id, url) => this.world.setFace(id, url),
+      () => this.menus.showPause(),
     );
 
     // Monde 3D
@@ -178,6 +186,8 @@ export class Game {
     this.renderer.scene.add(this.world.root);
     this.interactions.occluders = this.world.occluders;
     this.patchLabels();
+    // Photos de visages enregistrées sur cet appareil
+    for (const [id, url] of Object.entries(loadFaces())) this.world.setFace(id, url);
     this.world.syncNetwork();
     this.net.onChange(() => this.world.syncNetwork());
     this.office.onChange(() => {
@@ -579,6 +589,7 @@ export class Game {
   private closeDialog(byKey: boolean): void {
     if (this.mode !== 'dialog') return;
     this.dialog.hide();
+    this.world.talkingTo = null;
     if (this.pendingCall && this.pendingCall.until === -1) this.answerCall();
     this.controller.releaseKeys();
     void this.controller.restore(0.3);
@@ -949,6 +960,7 @@ export class Game {
 
   private talkTo(user: UserDef): void {
     if (this.mode !== 'playing') return;
+    this.world.talkingTo = { id: user.id, x: this.controller.x, z: this.controller.z };
     this.tutorial.flags.add(`talk:${user.id}`);
     const npc = this.interactions.get(`npc:${user.id}`)?.object;
     const t = this.ticketOf(user.id);

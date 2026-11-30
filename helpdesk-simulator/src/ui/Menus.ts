@@ -13,6 +13,7 @@ export interface MenuCallbacks {
   onSettings(s: Settings): void;
   onQuitToTitle(): void;
   onNextDay(): void;
+  onFaces?(): void;
 }
 
 export class Menus {
@@ -76,6 +77,7 @@ export class Menus {
           <button class="btn" data-act="save">💾 Sauvegarder</button>
           <button class="btn" data-act="load">📂 Charger</button>
           <button class="btn" data-act="options">⚙️ Options</button>
+          <button class="btn" data-act="faces">🎭 Personnaliser les visages</button>
           <button class="btn danger" data-act="quit">Retour à l'accueil</button>
         </div>
       </div>`;
@@ -83,6 +85,10 @@ export class Menus {
     this.pause.querySelector('[data-act="save"]')!.addEventListener('click', () => cb.onSave());
     this.pause.querySelector('[data-act="load"]')!.addEventListener('click', () => cb.onLoad());
     this.pause.querySelector('[data-act="options"]')!.addEventListener('click', () => this.showOptions('pause'));
+    this.pause.querySelector('[data-act="faces"]')!.addEventListener('click', () => {
+      this.pause.classList.add('hidden');
+      cb.onFaces?.();
+    });
     this.pause.querySelector('[data-act="quit"]')!.addEventListener('click', () => cb.onQuitToTitle());
 
     // --- Options ---
