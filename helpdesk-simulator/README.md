@@ -177,6 +177,23 @@ onglet **Kali (audit)** (portable branché sur un port libre : `ip a`, `macof`, 
 hors périmètre sont refusées), application **Wireshark** sur les postes, **priorité modifiable** dans les tickets (matrice ITIL),
 bouton **🛑 Arrêt d’urgence** dans la vue de la baie, LED orange quand un switch sature.
 
+### 🪟 Postes utilisateurs : Windows 10 simulé
+
+Chaque PC ressemble au vrai Windows 10 : redémarrage (« Redémarrage » puis logo), écran de verrouillage, connexion
+au domaine ENTREPRISE (compte verrouillé / désactivé, changement de mot de passe, autre utilisateur), bureau avec
+icônes (double-clic, ou tap sur iPad), **plusieurs fenêtres** (déplacer, redimensionner, réduire, agrandir, ancrage
+en haut), barre des tâches (Démarrer, « Taper ici pour rechercher », icône réseau qui reflète l’état réel, son,
+horloge, calendrier, centre de notifications, Afficher le bureau), menu Démarrer (liste A-Z, vignettes, Marche/Arrêt,
+Verrouiller / Se déconnecter), **clic droit sur Démarrer** (menu Win+X), **Exécuter** (`ncpa.cpl`, `devmgmt.msc`,
+`taskmgr`, `control`, `\\SRV-FICHIERS\…`).
+
+Applications : Explorateur (ruban, volet de navigation, fil d’Ariane, recherche, clic droit, renommer, Propriétés ›
+Sécurité / Versions précédentes, Connecter un lecteur réseau), Bloc-notes, Excel/Word/PDF (lecture), Paramètres
+(État du réseau, Ethernet, propriétés, Imprimantes et scanners, Informations système, Comptes), Connexions réseau →
+État / Détails → Propriétés → **TCP/IPv4** (champs à 4 octets, avertissement passerelle hors sous-réseau),
+Gestionnaire de périphériques (pilote manquant, carte désactivée), Gestionnaire des tâches (mémoire saturée),
+Outlook, file d’attente d’impression, Courrier (profils Outlook), Wireshark (filtres `smb2`, `arp`, `ip.addr == …`).
+
 ### 🗄️ Lecteurs réseau partagés (SRV-FICHIERS)
 
 Les fichiers sont **réellement partagés** entre les postes : ce que Julie enregistre sur `S:` depuis PC-COMPTA-01

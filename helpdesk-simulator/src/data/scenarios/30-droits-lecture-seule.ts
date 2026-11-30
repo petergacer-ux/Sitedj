@@ -28,7 +28,7 @@ export default defineScenario({
     before: ['Il paraît que quelqu’un a « fait du ménage » dans les droits du serveur hier soir.'],
   },
   clues: [
-    'Sur le poste : Explorateur › S: › barre d’état « 🔒 Lecture seule », Propriétés › Sécurité',
+    'Sur le poste : enregistrer dans S:\\Devis → « Accès au dossier de destination refusé » ; Explorateur › clic droit › Propriétés › Sécurité : GG_Commercial n’a que Lecture',
     'cmd : echo test > S:\\test.txt → « Accès refusé. »',
     'HelpDesk Pro › Serveur de fichiers › Commercial : GG_Commercial n’a que « Lecture »',
   ],

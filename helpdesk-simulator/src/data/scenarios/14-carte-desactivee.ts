@@ -19,8 +19,8 @@ export default defineScenario({
     describe: ['Il n’y a même plus l’icône Ethernet, juste une mappemonde barrée.'],
     before: ['Sur un forum, ils disaient de « désactiver puis réactiver la carte ». J’ai juste fait la première partie…'],
   },
-  clues: ['ipconfig : aucune carte Ethernet listée', 'La LED du port reste éteinte', 'Paramètres réseau : carte « Désactivée »'],
-  solution: 'Sur le poste : Paramètres réseau → Modifier les options d’adaptateur → Ethernet → Activer.',
+  clues: ['ipconfig : aucune carte Ethernet listée', 'La LED du port reste éteinte', 'Connexions réseau (ncpa.cpl) : Ethernet « Désactivé », icône grisée'],
+  solution: 'Sur le poste : clic droit sur Démarrer → Connexions réseau (ou Exécuter : ncpa.cpl) → clic droit sur Ethernet → Activer (ou Paramètres › Réseau et Internet › Modifier les options d’adaptateur).',
   xp: 45,
   solve: (ctx, t) => {
     ctx.net.state.hosts[t.host].nicEnabled = true;

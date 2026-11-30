@@ -20,7 +20,7 @@ export default defineScenario({
     before: ['J’ai mis 192.168.1.50, c’est ce que mon neveu avait mis.'],
   },
   clues: ['ipconfig : 192.168.1.50 / passerelle 192.168.1.1 — pas le bon réseau', 'ping de la passerelle : « Impossible de joindre l’hôte de destination »'],
-  solution: 'Paramètres réseau → IPv4 → « Obtenir une adresse IP automatiquement » (DHCP) et DNS automatique. Vérifier avec ipconfig et un ping de SRV-FICHIERS.',
+  solution: 'ncpa.cpl → Ethernet → Propriétés → Protocole Internet version 4 (TCP/IPv4) → Propriétés → « Obtenir une adresse IP automatiquement » et « Obtenir les adresses des serveurs DNS automatiquement ». Vérifier avec ipconfig et un ping de SRV-FICHIERS.',
   xp: 45,
   solve: (ctx, t) => {
     ctx.net.state.hosts[t.host].ip = { mode: 'dhcp', ip: '', mask: '', gateway: '', dns: '' };
