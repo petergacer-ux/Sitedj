@@ -802,6 +802,13 @@ export class Game {
         }
         const p = this.office.state.printers[name === 'IMP-COMPTA' ? 'IMP-COMPTA' : 'HP-DIR'];
         if (!p) return;
+        if (p.paperJam) {
+          p.paperJam = false;
+          this.office.changed();
+          sound.play('click');
+          this.state.toast('Vous ouvrez le capot (zone B) et retirez délicatement la feuille froissée. « Prête ».', 'ok', p.name);
+          return;
+        }
         const st = p.toner <= 3 ? '⚠️ Remplacer la cartouche de toner' : p.paperJam ? '⚠️ Bourrage papier' : 'Prête';
         this.state.toast(`${st} · Toner ${p.toner} % · ${p.queue.length} document(s) en file${p.host ? ' · IP 192.168.30.10' : ' · USB'}`, p.toner <= 3 ? 'warn' : 'info', p.name);
       },

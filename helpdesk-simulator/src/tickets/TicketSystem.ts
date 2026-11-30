@@ -18,6 +18,8 @@ export interface TicketState {
   nextSpawnAt: number;
   /** Satisfaction des derniers tickets clos (moyenne glissante). */
   history: number[];
+  /** Derniers scénarios tombés (anti-répétition). */
+  recent?: string[];
 }
 
 export function createTicketState(): TicketState {
@@ -113,6 +115,9 @@ export class TicketSystem {
   /** Crée un ticket pour un scénario : injecte la panne dans le monde. */
   create(sc: ScenarioDef, target: ScenarioTarget, now: number, channel?: Channel): Ticket[] {
     sc.inject(this.ctx, target);
+    const recent = (this.state.recent ??= []);
+    recent.push(sc.id);
+    if (recent.length > 16) recent.shift();
     const busy = new Set(this.open.map((t) => t.requester));
     const extra = (sc.extraTargets?.(this.ctx, target) ?? []).filter((x) => x.user !== target.user && !busy.has(x.user));
     const created: Ticket[] = [];
@@ -157,7 +162,11 @@ export class TicketSystem {
       const targets = this.targetsFor(sc);
       if (!targets.length) continue;
       // Les scénarios de son niveau tombent plus souvent.
-      const w = (sc.weight ?? 1) * (sc.minLevel === level ? 2 : 1);
+      // Anti-répétition : un scénario vu récemment devient beaucoup plus rare.
+      const recent = this.state.recent ?? [];
+      const ago = recent.length - recent.lastIndexOf(sc.id);
+      const fresh = !recent.includes(sc.id) ? 1.6 : ago <= 4 ? 0.02 : ago <= 8 ? 0.15 : ago <= 12 ? 0.45 : 0.8;
+      const w = (sc.weight ?? 1) * (sc.minLevel === level ? 2 : 1) * fresh;
       weighted.push({ sc, target: targets[Math.floor(this.rng() * targets.length)], w });
     }
     if (!weighted.length) return null;

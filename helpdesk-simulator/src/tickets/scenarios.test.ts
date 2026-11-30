@@ -57,6 +57,25 @@ describe.each(SCENARIOS.map((s) => [s.id, s] as const))('scénario %s', (_id, sc
   });
 });
 
+describe('variété des tickets', () => {
+  it('un scénario ne retombe pas juste après avoir été traité', () => {
+    const { ts } = setup(7);
+    const seen: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      const p = ts.pickScenario(3);
+      if (!p) continue;
+      const [t] = ts.create(p.sc, p.target, 2000 + i * 30);
+      seen.push(p.sc.id);
+      p.sc.solve(ts.ctx, { user: t.requester, host: t.host, desk: t.desk, data: t.data });
+      for (const o of [...ts.open]) ts.escalate(o.id, 'test', 2000 + i * 30 + 5);
+    }
+    let close = 0;
+    for (let i = 1; i < seen.length; i++) if (seen.slice(Math.max(0, i - 4), i).includes(seen[i])) close++;
+    expect(close).toBeLessThanOrEqual(2);
+    expect(new Set(seen).size).toBeGreaterThanOrEqual(25);
+  });
+});
+
 describe('cycle de vie des tickets', () => {
   it('SLA, satisfaction et clôture automatique', () => {
     const { ts } = setup();

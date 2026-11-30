@@ -215,13 +215,15 @@ selon les groupes AD de la session :
 - Droits modifiés : effet immédiat ; groupe AD ajouté : il faut rouvrir la session (nouveau jeton) ; nouveau partage :
   `gpupdate /force`.
 
-### Les 32 scénarios
+### Les 42 scénarios
+
+Un ticket traité devient beaucoup plus rare pendant les tickets suivants (mémoire des 16 derniers), et les scénarios jamais vus sont favorisés.
 
 | Grade | Scénarios |
 |---|---|
-| Stagiaire | câble débranché · écran simplement éteint (faux ticket) · écran noir « aucun signal » (HDMI ou écran HS) · compte verrouillé + mot de passe oublié · file d’impression bloquée · toner vide · lecteur S: disparu · profil Outlook corrompu · boîte aux lettres pleine |
-| Technicien N1 | mauvais VLAN · port en shutdown · APIPA (VLAN 1) · groupe AD manquant (+ réouverture de session) · carte réseau désactivée · IP statique erronée · câble défectueux (testeur) · déménagement : prise non brassée · **phishing** (quiz des indices, bloquer, et si quelqu’un clique : réinitialiser le mot de passe) · boîte partagée (groupe AD + Outlook) · poste lent (RAM) · prêt de portable · directeur pressé (priorité très haute, imprimante par défaut) · **droits en lecture seule** sur le partage Commercial · **fichier supprimé** (restauration depuis le cliché) |
-| Technicien N2 | imprimante dans le mauvais VLAN · **boucle réseau** (mini-switch sur deux prises) · **config perdue après redémarrage** (plusieurs tickets, `write memory` obligatoire) · VPN en télétravail (téléphone, groupe GG_VPN) · **nouvel arrivant** (compte AD, brassage, VLAN, poste, session) · **nouveau partage** « Projets » en Q: (Direction + Commercial, moindre privilège, GPO) |
+| Stagiaire | câble débranché · écran simplement éteint (faux ticket) · écran noir « aucun signal » (HDMI ou écran HS) · compte verrouillé + mot de passe oublié · file d’impression bloquée · toner vide · lecteur S: disparu · profil Outlook corrompu · boîte aux lettres pleine · imprime en PDF au lieu de l’imprimante · bourrage papier · expéditeur bloqué par erreur (RH) · lecteur H: disparu · compte désactivé au retour de congé · « ipconfig /release » d’un tuto |
+| Technicien N1 | mauvais VLAN · port en shutdown · APIPA (VLAN 1) · groupe AD manquant (+ réouverture de session) · carte réseau désactivée · IP statique erronée · câble défectueux (testeur) · déménagement : prise non brassée · **phishing** (quiz des indices, bloquer, et si quelqu’un clique : réinitialiser le mot de passe) · boîte partagée (groupe AD + Outlook) · poste lent (RAM) · prêt de portable · directeur pressé (priorité très haute, imprimante par défaut) · **droits en lecture seule** sur le partage Commercial · **fichier supprimé** (restauration depuis le cliché) · mot de passe expiré · fichier commun écrasé (versions précédentes) · pilote graphique (basse résolution) |
+| Technicien N2 | imprimante dans le mauvais VLAN · **boucle réseau** (mini-switch sur deux prises) · **config perdue après redémarrage** (plusieurs tickets, `write memory` obligatoire) · VPN en télétravail (téléphone, groupe GG_VPN) · **nouvel arrivant** (compte AD, brassage, VLAN, poste, session) · **nouveau partage** « Projets » en Q: (Direction + Commercial, moindre privilège, GPO) · port en err-disabled (port-security, matériel personnel) |
 | Admin réseau | VLAN retirée des VLAN autorisées sur le trunk · **inondation MAC** (carte réseau défectueuse, table MAC saturée) |
 
 **Ajouter un scénario** : créer un fichier `src/data/scenarios/NN-mon-scenario.ts` qui exporte
@@ -284,9 +286,9 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**161 tests** Vitest :
+**172 tests** Vitest :
 
-- **chaque scénario** (32) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
+- **chaque scénario** (42), et la variété des tickets (pas de répétition immédiate) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;
 - **CLI IOS** : modes et invites, abréviations, erreurs `^`, `Incomplete`, `Ambiguous`, création auto de VLAN,
   shutdown/no shutdown et messages LINK/LINEPROTO, trunk allowed, err-disable, port-security, `show …`,

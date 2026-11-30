@@ -137,8 +137,9 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   // applications
   let settingsPage = 'home';
   let selectedMail: string | null = null;
-  let olDialog: 'report' | 'shared' | null = null;
+  let olDialog: 'report' | 'shared' | 'junk' | null = null;
   let olFolder = 'inbox';
+  let olJunkSel = 0;
   let queueOpen: string | null = null;
   let printerOpen: string | null = null;
   let notepad: { path: string | null; name: string; content: string; saved: string; readOnly: boolean; wrap: boolean; menu: string | null; saveAs: boolean; zoom: number } = { path: null, name: 'Sans titre', content: '', saved: '', readOnly: false, wrap: true, menu: null, saveAs: false, zoom: 100 };
@@ -220,7 +221,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     bootStarted = null;
     const u = user();
     if (locked && curtain) return renderLockScreen();
-    if (!u || u.locked || !u.enabled || loginMode === 'change' || loginMode === 'other' || loginMsg || locked) return renderLogin();
+    if (!u || u.locked || !u.enabled || u.passwordExpired || loginMode === 'change' || loginMode === 'other' || loginMsg || locked) return renderLogin();
     renderDesktop();
   };
 
@@ -334,6 +335,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       if (!q<HTMLInputElement>('#lg-pw')!.value) return ((loginMsg = 'Le mot de passe est incorrect. Veuillez réessayer.'), render());
       if (u2.locked) return ((loginMsg = 'Le compte référencé est actuellement verrouillé et vous ne pourrez peut-être pas vous y connecter.'), render());
       if (!u2.enabled) return ((loginMsg = 'Votre compte a été désactivé. Contactez votre administrateur système.'), render());
+      if (u2.passwordExpired) return ((loginMsg = 'Votre mot de passe a expiré et doit être changé. Entrez votre ancien mot de passe… (vous ne vous en souvenez pas : contactez le support, poste 2222, pour une réinitialisation).'), render());
       if (u2.mustChangePassword) return ((loginMode = 'change'), render());
       locked = false;
       render();
@@ -1546,7 +1548,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     const o = p.outlook;
     const me = p.user ?? '';
     const mails = o.mails.filter((m) => !o.blocked.includes(m.from) || m.phishing);
-    const list = olFolder === 'inbox' ? mails : [];
+    const list = olFolder === 'inbox' ? mails : olFolder === 'junk' ? o.mails.filter((m) => o.blocked.includes(m.from) && !m.phishing) : [];
     const m = list.find((x) => x.id === selectedMail) ?? null;
     const full = o.mailboxUsage >= 90;
     const online = d.office.dcReachable(host);
@@ -1558,7 +1560,14 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         ? `<div class="w10-modal-layer"><div class="w10-dlg wide"><div class="w10-dlg-t"><span>${ico('shield', 16)} Signaler un message - Hameçonnage</span><button class="tb-x" data-a="ol-cancel">${ico('close', 10)}</button></div>
           <div class="w10-dlg-b"><p><b>Quels indices montrent que ce message est une tentative d’hameçonnage ?</b></p>${PHISH_CLUES.map((c) => `<label class="chk"><input type="checkbox" data-clue="${c.id}"> ${c.label}</label>`).join('')}</div>
           <div class="w10-dlg-f"><button class="w10-btn primary" data-a="do-report">Signaler</button><button class="w10-btn" data-a="ol-cancel">Annuler</button></div></div></div>`
-        : olDialog === 'shared'
+        : olDialog === 'junk'
+          ? `<div class="w10-modal-layer"><div class="w10-dlg wide"><div class="w10-dlg-t"><span>${ico('outlook', 16)} Options du courrier indésirable - ${escapeHtml(me)}@entreprise.fr</span><button class="tb-x" data-a="ol-cancel">${ico('close', 10)}</button></div>
+          <div class="pp-tabs"><button>Options</button><button>Expéditeurs approuvés</button><button>Destinataires approuvés</button><button class="on">Expéditeurs bloqués</button><button>International</button></div>
+          <div class="w10-dlg-b pp"><p>Les messages électroniques provenant d’adresses ou de noms de domaines figurant dans votre liste Expéditeurs bloqués sont toujours traités comme courrier indésirable.</p>
+          <div class="lb tall">${o.blocked.map((b, i) => `<div class="lb-i${i === olJunkSel ? ' on' : ''}" data-junk="${i}">${ico('user', 14)} ${escapeHtml(b)}</div>`).join('') || '<div class="lb-i muted">(liste vide)</div>'}</div>
+          <div class="row"><button class="w10-btn" disabled>Ajouter…</button><button class="w10-btn" disabled>Modifier…</button><button class="w10-btn" data-a="junk-del" ${o.blocked.length ? '' : 'disabled'}>Supprimer</button></div></div>
+          <div class="w10-dlg-f"><button class="w10-btn primary" data-a="ol-cancel">OK</button><button class="w10-btn" data-a="ol-cancel">Annuler</button></div></div></div>`
+          : olDialog === 'shared'
           ? `<div class="w10-modal-layer"><div class="w10-dlg wide"><div class="w10-dlg-t"><span>Ouvrir le dossier d’un autre utilisateur</span><button class="tb-x" data-a="ol-cancel">${ico('close', 10)}</button></div>
           <div class="w10-dlg-b"><div class="frm"><label>Nom :</label><input id="shared-addr" placeholder="ex. commercial@entreprise.fr" autocomplete="off"><label>Type de dossier :</label><select><option>Boîte de réception</option></select></div></div>
           <div class="w10-dlg-f"><button class="w10-btn primary" data-a="do-shared">OK</button><button class="w10-btn" data-a="ol-cancel">Annuler</button></div></div></div>`
@@ -1567,7 +1576,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       <div class="rb-tabs ol-tabs"><button class="rb-file olf">Fichier</button><button class="rb-tab on">Accueil</button><button class="rb-tab">Envoyer/recevoir</button><button class="rb-tab">Dossier</button><button class="rb-tab">Affichage</button><button class="rb-tab">Aide</button><div class="ol-tell">💡 Dites-nous ce que vous voulez faire</div></div>
       <div class="rb-body">
         <div class="rg"><div class="rg-items">${rbtn('newmail', 'outlook', 'Nouveau courrier')}${rbtn('newmail', 'newitem', 'Nouveaux éléments', true)}</div><div class="rg-l">Nouveau</div></div>
-        <div class="rg"><div class="rg-items"><div class="rg-col">${rbtn('archive', 'refresh', 'Nettoyer', true, false)}${rbtn('block', 'del', 'Courrier indésirable › Bloquer', !!m, false)}</div>${rbtn('delete', 'del', 'Supprimer', !!m)}${rbtn('archive', 'folder', 'Archiver')}</div><div class="rg-l">Supprimer</div></div>
+        <div class="rg"><div class="rg-items"><div class="rg-col">${rbtn('archive', 'refresh', 'Nettoyer', true, false)}${rbtn('block', 'del', 'Courrier indésirable › Bloquer', !!m, false)}${rbtn('junk', 'shield', 'Courrier indésirable › Options', true, false)}</div>${rbtn('delete', 'del', 'Supprimer', !!m)}${rbtn('archive', 'folder', 'Archiver')}</div><div class="rg-l">Supprimer</div></div>
         <div class="rg"><div class="rg-items">${rbtn('reply', 'back', 'Répondre', !!m)}${rbtn('reply', 'back', 'Répondre à tous', !!m)}${rbtn('reply', 'forward', 'Transférer', !!m)}</div><div class="rg-l">Répondre</div></div>
         <div class="rg"><div class="rg-items">${rbtn('add-shared', 'user', 'Ouvrir une boîte partagée')}</div><div class="rg-l">Boîtes aux lettres</div></div>
         <div class="rg"><div class="rg-items">${rbtn('report', 'shield', 'Signaler un message', !!m)}</div><div class="rg-l">Protection</div></div>
@@ -2008,6 +2017,10 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       selectedMail = n.dataset.mail!;
       re();
     });
+    all('[data-junk]', 'click', (n) => {
+      olJunkSel = Number(n.dataset.junk);
+      re();
+    });
     all('[data-olf]', 'click', (n) => {
       olFolder = n.dataset.olf!;
       selectedMail = null;
@@ -2265,6 +2278,17 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
           break;
         case 'ol-cancel':
           olDialog = null;
+          break;
+        case 'junk':
+          olDialog = 'junk';
+          olJunkSel = 0;
+          break;
+        case 'junk-del':
+          if (o.blocked[olJunkSel]) {
+            o.blocked.splice(olJunkSel, 1);
+            d.office.changed();
+          }
+          olJunkSel = 0;
           break;
         case 'do-shared': {
           const addr = q<HTMLInputElement>('#shared-addr')!.value.trim().toLowerCase();
