@@ -13,7 +13,6 @@ import { formatTime } from '../state/clock';
 import type { ResolveResult, TicketSystem } from '../tickets/TicketSystem';
 import { PRIORITY_NAMES, STATUS_NAMES, type Ticket, type TicketStatus } from '../tickets/types';
 import { el, escapeHtml } from '../ui/dom';
-import { buildAdConsole } from './AdConsole';
 import { buildSwitchConsole } from './SwitchConsole';
 import { buildMissionsApp, type MissionsDeps } from './MissionsApp';
 import { createTerminal, terminalStore } from './Terminal';
@@ -83,7 +82,7 @@ export function buildHelpdeskPro(d: HelpdeskDeps): HTMLElement {
 
   const tabs: [Tab, string][] = [
     ['tickets', '🎫 Tickets'],
-    ['ad', '👥 Annuaire (AD)'],
+    ['ad', '👥 Annuaire (AD · RDP)'],
     ['files', '🗄️ Serveur de fichiers'],
     ['parc', '🖥️ Parc informatique'],
     ['prets', '💼 Prêts de matériel'],
@@ -614,18 +613,25 @@ SW-01 : .99.2   SW-02 : .99.3</pre></div></div></details>
     );
   };
 
-  let adEl: HTMLElement | null = null;
   const render = () => {
     renderSide();
-    if (tab !== 'ad') adEl = null;
     if (tab === 'tickets') {
       const t = current !== null ? d.tickets.get(current) : undefined;
       if (t) renderTicket(t);
       else renderTickets();
     } else if (tab === 'ad') {
-      main.innerHTML = header('Annuaire › Utilisateurs et ordinateurs Active Directory');
-      adEl ??= buildAdConsole(d.office, (text, kind) => d.toast(text, kind));
-      main.append(adEl);
+      main.innerHTML = `${header('Annuaire › Active Directory')}<div class="glpi-pad"><div class="glpi-card">
+        <h3>🖥️ L’annuaire se gère sur le contrôleur de domaine SRV-01</h3>
+        <p>Pour des raisons de sécurité, la console <b>Utilisateurs et ordinateurs Active Directory</b> n’est pas installée sur les postes : connectez-vous au serveur en <b>Bureau à distance (RDP)</b>.</p>
+        <ol><li>Ouvrez <b>Connexion Bureau à distance</b> (icône du bureau, barre des tâches, ou Démarrer › tapez <code>mstsc</code>).</li>
+        <li>Ordinateur : <code>SRV-01</code> → <b>Connexion</b>.</li>
+        <li>Identifiants : <code>ENTREPRISE\\tech.helpdesk</code> + votre mot de passe, acceptez le certificat.</li>
+        <li>Sur le serveur : Gestionnaire de serveur › <b>Outils</b> › Utilisateurs et ordinateurs Active Directory (ou icône du bureau).</li></ol>
+        <p class="muted">Seuls les membres de GG_Admins_Helpdesk ont le droit d’ouvrir une session à distance sur le serveur.</p>
+        <button class="gbtn primary" data-rdp="1">🖥️ Ouvrir la Connexion Bureau à distance</button></div></div>`;
+      main.querySelector('[data-rdp]')?.addEventListener('click', (e) => {
+        (e.currentTarget as HTMLElement).dispatchEvent(new CustomEvent('w10-launch', { detail: 'mstsc', bubbles: true }));
+      });
     } else if (tab === 'parc') renderParc();
     else if (tab === 'prets') renderPrets();
     else if (tab === 'files') renderFiles();

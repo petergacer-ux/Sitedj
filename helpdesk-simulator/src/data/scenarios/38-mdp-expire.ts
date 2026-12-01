@@ -23,8 +23,8 @@ export default defineScenario({
     describe: ['« Votre mot de passe a expiré et doit être changé. » Mais il me demande l’ancien, et je ne m’en souviens plus.'],
     before: ['On m’avait prévenue par un petit message depuis 15 jours, j’ai toujours cliqué sur « Plus tard ».'],
   },
-  clues: ['Écran de connexion : « Votre mot de passe a expiré »', 'Console AD : mot de passe expiré', 'net user <login> /domain → Mot de passe expiré : Oui'],
-  solution: 'Console AD : réinitialiser le mot de passe (mot de passe provisoire complexe) en cochant « L’utilisateur doit changer le mot de passe à la prochaine ouverture de session ». Communiquer le provisoire de vive voix, jamais par mail.',
+  clues: ['Écran de connexion : « Votre mot de passe a expiré »', 'Console AD (RDP sur SRV-01) : mot de passe expiré', 'net user <login> /domain → Mot de passe expiré : Oui'],
+  solution: 'Console AD (RDP sur SRV-01) : réinitialiser le mot de passe (mot de passe provisoire complexe) en cochant « L’utilisateur doit changer le mot de passe à la prochaine ouverture de session ». Communiquer le provisoire de vive voix, jamais par mail.',
   xp: 40,
   solve: (ctx, t) => {
     ctx.office.resetPassword(t.user, 'Provisoire2026!', true);

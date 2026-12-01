@@ -33,7 +33,7 @@ export default defineScenario({
   },
   clues: ['B-12 : prise PP-01 port 12 non brassée', 'Le poste PC-COM-05 est éteint', 'Login à créer : lbernard (initiale + nom)'],
   solution:
-    '1) Console AD : créer l’utilisateur Lucas Bernard (lbernard), mot de passe provisoire + « doit changer », groupes GG_Utilisateurs, GG_Commercial, GG_VPN. 2) Baie : brasser PP-01 port 12 vers un port libre de SW-01 en VLAN 10. 3) Allumer PC-COM-05, vérifier l’IP (192.168.10.x). 4) Ouvrir la session avec le compte lbernard.',
+    '1) Console AD (RDP sur SRV-01) : créer l’utilisateur Lucas Bernard (lbernard), mot de passe provisoire + « doit changer », groupes GG_Utilisateurs, GG_Commercial, GG_VPN. 2) Baie : brasser PP-01 port 12 vers un port libre de SW-01 en VLAN 10. 3) Allumer PC-COM-05, vérifier l’IP (192.168.10.x). 4) Ouvrir la session avec le compte lbernard.',
   xp: 120,
   solve: (ctx) => {
     ctx.office.createUser({ firstName: 'Lucas', lastName: 'Bernard', service: 'Commercial', password: 'Bienvenue2026', mustChange: true, groups: NEW_HIRE.groups });

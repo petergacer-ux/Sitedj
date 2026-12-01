@@ -22,8 +22,8 @@ export default defineScenario({
     describe: ['« Votre compte a été désactivé. Contactez votre administrateur système. » Je ne suis pas viré quand même ?!'],
     before: ['Il paraît que les RH ont fait partir un stagiaire qui avait presque le même nom que moi…'],
   },
-  clues: ['Écran de connexion : « Votre compte a été désactivé »', 'Console AD : compte désactivé (icône flèche vers le bas)', 'net user <login> /domain → Compte actif : Non'],
-  solution: 'Vérifier avec les RH que le salarié est bien présent, puis réactiver le compte dans la console Active Directory. Prévenir l’utilisateur qu’il peut se reconnecter.',
+  clues: ['Écran de connexion : « Votre compte a été désactivé »', 'Console AD (RDP sur SRV-01) : compte désactivé (icône flèche vers le bas)', 'net user <login> /domain → Compte actif : Non'],
+  solution: 'Vérifier avec les RH que le salarié est bien présent, puis réactiver le compte Dans la console Active Directory (SRV-01, en Bureau à distance). Prévenir l’utilisateur qu’il peut se reconnecter.',
   xp: 30,
   solve: (ctx, t) => ctx.office.setEnabled(t.user, true),
 });

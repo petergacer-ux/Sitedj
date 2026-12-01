@@ -209,6 +209,53 @@ export class Office {
   }
 
   /** Poste habituel d'un utilisateur. */
+  /**
+   * Bureau à distance (RDP) vers le contrôleur de domaine SRV-01 : vérifie l'accès puis ouvre une session
+   * sur le serveur. Renvoie un message d'erreur Windows, ou null.
+   */
+  rdpLogon(fromHost: string, target: string, login: string, password: string): { error: string; kind: 'net' | 'cred' | 'deny' } | null {
+    const t = target.trim().toLowerCase().replace(/\.entreprise\.local$/, '');
+    const isDc = ['srv-01', '192.168.99.10', 'srv-fichiers'].includes(t);
+    const ip = isDc ? '192.168.99.10' : this.resolveName(t) ?? (/^\d+\.\d+\.\d+\.\d+$/.test(t) ? t : null);
+    const reach = ip ? this.net.ping(fromHost, ip).result === 'ok' && !this.pc(fromHost)?.released : false;
+    if (!isDc || !reach)
+      return {
+        kind: 'net',
+        error: 'Le Bureau à distance ne peut pas se connecter à l’ordinateur distant pour l’une des raisons suivantes :\n\n1) L’accès à distance au serveur n’est pas activé\n2) L’ordinateur distant est hors tension\n3) L’ordinateur distant n’est pas disponible sur le réseau\n\nVérifiez que l’ordinateur distant est sous tension et connecté au réseau, et que l’accès à distance est activé.',
+      };
+    const name = login.trim().toLowerCase().replace(/^(entreprise|srv-01|\.)\\/, '').replace(/@entreprise\.(local|fr)$/, '');
+    const u = this.user(name);
+    if (!u || !password) return { kind: 'cred', error: 'Vos informations d’identification n’ont pas fonctionné.\n\nLes informations d’identification utilisées pour se connecter à SRV-01 n’ont pas fonctionné. Entrez de nouvelles informations d’identification.' };
+    if (u.locked) return { kind: 'cred', error: 'Le compte référencé est actuellement verrouillé et vous ne pourrez peut-être pas vous y connecter.' };
+    if (!u.enabled) return { kind: 'cred', error: 'Votre compte a été désactivé. Contactez votre administrateur système.' };
+    if (!u.groups.includes('GG_Admins_Helpdesk'))
+      return { kind: 'deny', error: 'Pour vous connecter à cet ordinateur distant, vous devez disposer du droit Autoriser l’ouverture de session par les services Bureau à distance.\n\nPar défaut, les membres du groupe Administrateurs disposent de ce droit. Si le groupe auquel vous appartenez ne dispose pas de ce droit, ou si celui-ci a été supprimé, il doit vous être accordé manuellement.' };
+    const pcs = this.state.pcs;
+    pcs['SRV-01'] ??= {
+      host: 'SRV-01',
+      user: null,
+      sessionGroups: [],
+      monitorOn: true,
+      videoCable: true,
+      monitorDead: false,
+      powerCable: true,
+      ramGb: 32,
+      drives: [],
+      outlook: { profileCorrupt: false, mailboxUsage: 10, shared: [], mails: [], blocked: [] },
+      printers: ['Microsoft Print to PDF'],
+      defaultPrinter: 'Microsoft Print to PDF',
+      displayDriverOk: true,
+      released: false,
+      rebootUntil: null,
+    };
+    const srv = pcs['SRV-01'];
+    srv.user = u.login;
+    srv.sessionGroups = [...u.groups];
+    srv.drives = gpoDrives(this.state.ad, srv.sessionGroups, u.login);
+    this.changed();
+    return null;
+  }
+
   hostOf(login: string): string | undefined {
     return DESKS.find((d) => d.userId === login)?.pcName ?? Object.values(this.state.pcs).find((p) => p.user === login)?.host;
   }

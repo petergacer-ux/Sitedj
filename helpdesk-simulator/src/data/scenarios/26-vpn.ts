@@ -23,7 +23,7 @@ export default defineScenario({
     before: ['Ça marchait la semaine dernière ! Il y a eu la migration des groupes, non ?'],
   },
   clues: ['Erreur 812 = la stratégie réseau (NPS) refuse : l’utilisateur n’est pas dans le groupe autorisé', 'net user login /domain : GG_VPN absent'],
-  solution: 'Console AD : ajouter l’utilisateur au groupe GG_VPN. Lui demander de se reconnecter au VPN. (À distance : pas besoin de redémarrer, le VPN relit les groupes à chaque connexion.)',
+  solution: 'Console AD (RDP sur SRV-01) : ajouter l’utilisateur au groupe GG_VPN. Lui demander de se reconnecter au VPN. (À distance : pas besoin de redémarrer, le VPN relit les groupes à chaque connexion.)',
   xp: 55,
   solve: (ctx, t) => ctx.office.addToGroup(t.user, 'GG_VPN'),
 });

@@ -27,7 +27,7 @@ export default defineScenario({
     before: ['Je l’avais changé vendredi, et lundi matin… trou noir. J’ai dû essayer cinq ou six fois.'],
   },
   clues: ['Écran de connexion : « compte verrouillé »', 'net user login /domain → Compte : Verrouillé'],
-  solution: 'Dans la console Active Directory : rechercher l’utilisateur, déverrouiller le compte, réinitialiser le mot de passe en cochant « L’utilisateur doit changer le mot de passe à la prochaine ouverture de session ». Communiquer le mot de passe provisoire de vive voix.',
+  solution: 'Dans la console Active Directory (SRV-01, en Bureau à distance) : rechercher l’utilisateur, déverrouiller le compte, réinitialiser le mot de passe en cochant « L’utilisateur doit changer le mot de passe à la prochaine ouverture de session ». Communiquer le mot de passe provisoire de vive voix.',
   xp: 40,
   solve: (ctx, t) => {
     ctx.office.unlock(t.user);

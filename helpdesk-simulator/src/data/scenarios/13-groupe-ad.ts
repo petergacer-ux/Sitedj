@@ -23,7 +23,7 @@ export default defineScenario({
     before: ['Les RH ont fait le ménage dans les comptes la semaine dernière, à cause des stagiaires.'],
   },
   clues: ['net use S: \\\\SRV-FICHIERS\\Compta → Erreur système 5 : accès refusé', 'net user login /domain : GG_Compta absent', 'Après l’ajout au groupe, il faut fermer la session (ou redémarrer) pour obtenir le nouveau jeton'],
-  solution: 'Console AD : ajouter l’utilisateur au groupe GG_Compta. Puis sur le poste : redémarrer (ou fermer/rouvrir la session) — le jeton de groupes n’est relu qu’à l’ouverture de session — la GPO remappe S:.',
+  solution: 'Console AD (RDP sur SRV-01) : ajouter l’utilisateur au groupe GG_Compta. Puis sur le poste : redémarrer (ou fermer/rouvrir la session) — le jeton de groupes n’est relu qu’à l’ouverture de session — la GPO remappe S:.',
   xp: 65,
   solve: (ctx, t) => {
     ctx.office.addToGroup(t.user, 'GG_Compta');

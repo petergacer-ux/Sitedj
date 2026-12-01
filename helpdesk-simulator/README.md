@@ -194,6 +194,16 @@ Sécurité / Versions précédentes, Connecter un lecteur réseau), Bloc-notes, 
 Gestionnaire de périphériques (pilote manquant, carte désactivée), Gestionnaire des tâches (mémoire saturée),
 Outlook, file d’attente d’impression, Courrier (profils Outlook), Wireshark (filtres `smb2`, `arp`, `ip.addr == …`).
 
+### 🖥️ Bureau à distance vers le contrôleur de domaine (Active Directory)
+
+La console **Utilisateurs et ordinateurs Active Directory** n’est pas sur les postes : comme en entreprise, on s’y
+connecte en **RDP**. Sur votre PC : icône « Bureau à distance » (ou Démarrer › `mstsc`) › Ordinateur `SRV-01` ›
+Connexion › identifiants `ENTREPRISE\tech.helpdesk` › accepter le certificat. Vous arrivez sur **Windows Server
+2022** : Gestionnaire de serveur (tableau de bord des rôles AD DS / DHCP / DNS, événements de verrouillage de
+compte), menu **Outils › Utilisateurs et ordinateurs Active Directory**, DHCP, DNS, GPO. « Se déconnecter » ferme la
+session. Depuis le poste d’un utilisateur, la connexion est **refusée** (seul GG_Admins_Helpdesk a le droit
+d’ouvrir une session à distance) ; sans réseau, « Le Bureau à distance ne peut pas se connecter… ».
+
 ### 🗄️ Lecteurs réseau partagés (SRV-FICHIERS)
 
 Les fichiers sont **réellement partagés** entre les postes : ce que Julie enregistre sur `S:` depuis PC-COMPTA-01

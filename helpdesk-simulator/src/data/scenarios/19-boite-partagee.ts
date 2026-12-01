@@ -17,7 +17,7 @@ export default defineScenario({
     before: ['C’est validé par ma responsable, elle vous a mis en copie normalement.'],
   },
   clues: ['Le droit d’accès passe par le groupe AD GG_BAL_Commercial', 'Sans le groupe, Outlook refuse d’ouvrir la boîte'],
-  solution: 'Console AD : ajouter l’utilisateur au groupe GG_BAL_Commercial. Puis sur son poste : Outlook → Paramètres du compte → Ajouter une boîte partagée → commercial@entreprise.fr.',
+  solution: 'Console AD (RDP sur SRV-01) : ajouter l’utilisateur au groupe GG_BAL_Commercial. Puis sur son poste : Outlook → Paramètres du compte → Ajouter une boîte partagée → commercial@entreprise.fr.',
   xp: 40,
   solve: (ctx, t) => {
     ctx.office.addToGroup(t.user, 'GG_BAL_Commercial');

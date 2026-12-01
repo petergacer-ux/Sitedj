@@ -23,6 +23,7 @@ import { createTerminal, terminalStore } from './Terminal';
 import { captureFor, type Frame } from '../sim/capture';
 import { createExplorer, type MsgBox } from './Explorer';
 import { ico } from './win10/icons';
+import { buildAdConsole } from './AdConsole';
 import './win10/win10.css';
 
 export interface DesktopDeps {
@@ -34,6 +35,8 @@ export interface DesktopDeps {
   onReboot: (host: string) => void;
   /** Application web de l'entreprise ouverte dans Edge (poste du technicien : HelpDesk Pro). */
   webApp?: { title: string; url: string; build: () => HTMLElement; autoOpen?: boolean };
+  /** Session Bureau à distance sur le contrôleur de domaine (Windows Server). */
+  server?: { onLogoff: () => void };
 }
 
 type AppId =
@@ -54,7 +57,11 @@ type AppId =
   | 'mailcpl'
   | 'wireshark'
   | 'run'
-  | 'web';
+  | 'web'
+  | 'mstsc'
+  | 'rdp'
+  | 'servermgr'
+  | 'dsa';
 
 interface WinState {
   id: AppId;
@@ -95,6 +102,10 @@ const APPS: Record<AppId, AppDef> = {
   wireshark: { title: 'Capture en cours de Ethernet', icon: 'wireshark', w: 0.94, h: 0.9 },
   run: { title: 'Exécuter', icon: 'run', w: 410, h: 210, dialog: true },
   web: { title: 'Microsoft Edge', icon: 'edge', w: 0.94, h: 0.92 },
+  mstsc: { title: 'Connexion Bureau à distance', icon: 'rdp', w: 440, h: 300, dialog: true },
+  rdp: { title: 'SRV-01 - Connexion Bureau à distance', icon: 'rdp', w: 0.96, h: 0.94 },
+  servermgr: { title: 'Gestionnaire de serveur', icon: 'servermgr', w: 0.9, h: 0.88 },
+  dsa: { title: 'Utilisateurs et ordinateurs Active Directory', icon: 'aduc', w: 0.88, h: 0.86 },
 };
 
 const PHISH_CLUES: { id: string; label: string; real: boolean }[] = [
@@ -114,9 +125,25 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   const host = d.desk.pcName;
   const root = el('div', { class: 'win-root w10' });
   root.tabIndex = -1;
+  /** Éléments de CE bureau (pas ceux d'une session Bureau à distance imbriquée). */
+  function ownAll<T extends Element = HTMLElement>(sel: string): T[] {
+    return [...root.querySelectorAll<T>(sel)].filter((e) => e.closest('.w10') === root);
+  }
+  function own<T extends Element = HTMLElement>(sel: string): T | null {
+    return ownAll<T>(sel)[0] ?? null;
+  }
   const shell = new WindowsShell(d.office, host);
   let term: ReturnType<typeof createTerminal> | null = null;
   let webEl: HTMLElement | null = null;
+  let rdpEl: HTMLElement | null = null;
+  let dsaEl: HTMLElement | null = null;
+  const srvMode = !!d.server;
+  let rdpStep: 'form' | 'cred' | 'cert' | 'connecting' = 'form';
+  let rdpTarget = 'SRV-01';
+  let rdpUser = '';
+  let rdpCertOk = false;
+  let smPage: 'dash' | 'local' | 'adds' = 'dash';
+  let smTools = false;
 
   // ---------------------------------------------------------------- état de l'interface
   let loginMode: 'tile' | 'other' | 'change' = 'tile';
@@ -225,7 +252,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     renderDesktop();
   };
 
-  const wallpaper = () => `<div class="w10-wall"><div class="w10-wall-beam"></div><div class="w10-wall-logo"><i></i><i></i><i></i><i></i></div></div>`;
+  const wallpaper = () => `<div class="w10-wall${srvMode ? ' srv' : ''}"><div class="w10-wall-beam"></div><div class="w10-wall-logo"><i></i><i></i><i></i><i></i></div></div>`;
   const spinner = () => `<div class="w10-spin">${'<i></i>'.repeat(5)}</div>`;
   const now = () => new Date();
   const dateLong = () => {
@@ -264,10 +291,10 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     const lift = () => {
       curtain = false;
       render();
-      setTimeout(() => root.querySelector<HTMLInputElement>('#lg-pw')?.focus(), 50);
+      setTimeout(() => own<HTMLInputElement>('#lg-pw')?.focus(), 50);
     };
-    root.querySelector('.w10-lock')!.addEventListener('click', lift);
-    root.querySelector('.w10-lock')!.addEventListener('keydown', lift);
+    own('.w10-lock')!.addEventListener('click', lift);
+    own('.w10-lock')!.addEventListener('keydown', lift);
     root.focus();
   };
 
@@ -304,7 +331,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     ];
     root.innerHTML = `<div class="w10-login">${wallpaper()}<div class="lg-blur"></div><div class="lg-center">${center}</div><div class="lg-users">${tiles.join('')}</div>
       <div class="lg-tray"><span title="Réseau">${trayNetIcon()}</span><span title="Options d’ergonomie">${ico('access', 18)}</span><button class="lg-power" data-l="power" title="Marche/Arrêt">${ico('power', 18)}</button></div></div>`;
-    const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
+    const q = <T extends HTMLElement>(s: string) => own<T>(s);
     const submit = () => {
       const u2 = user();
       if (loginMode === 'change' && u2) {
@@ -340,13 +367,13 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       locked = false;
       render();
     };
-    root.querySelectorAll<HTMLInputElement>('.lg-pw input').forEach((i) =>
+    ownAll<HTMLInputElement>('.lg-pw input').forEach((i) =>
       i.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'Enter') submit();
       }),
     );
-    root.querySelectorAll<HTMLElement>('[data-l]').forEach((b) =>
+    ownAll<HTMLElement>('[data-l]').forEach((b) =>
       b.addEventListener('click', () => {
         const a = b.dataset.l;
         if (a === 'submit') return submit();
@@ -392,12 +419,19 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         });
       }
     }
-    setTimeout(() => root.querySelector<HTMLInputElement>('.lg-pw input')?.focus(), 30);
+    setTimeout(() => own<HTMLInputElement>('.lg-pw input')?.focus(), 30);
   };
 
   // ---------------------------------------------------------------- bureau
-  const DESK_ICONS: { id: string; icon: string; label: string; open: () => void; shortcut?: boolean }[] = [
-    ...(d.webApp ? [{ id: 'web', icon: 'edge', label: d.webApp.title, open: () => openApp('web'), shortcut: true }] : []),
+  const DESK_ICONS: { id: string; icon: string; label: string; open: () => void; shortcut?: boolean }[] = srvMode
+    ? [
+        { id: 'recycle', icon: 'recycle', label: 'Corbeille', open: () => openExplorer('shell:recycle') },
+        { id: 'thispc', icon: 'thispc', label: 'Ce PC', open: () => openExplorer(null) },
+        { id: 'dsa', icon: 'aduc', label: 'Utilisateurs et ordinateurs Active Directory', open: () => openApp('dsa'), shortcut: true },
+        { id: 'servermgr', icon: 'servermgr', label: 'Gestionnaire de serveur', open: () => openApp('servermgr'), shortcut: true },
+      ]
+    : [
+    ...(d.webApp ? [{ id: 'web', icon: 'edge', label: d.webApp.title, open: () => openApp('web'), shortcut: true }, { id: 'mstsc', icon: 'rdp', label: 'Bureau à distance', open: () => openApp('mstsc'), shortcut: true }] : []),
     { id: 'thispc', icon: 'thispc', label: 'Ce PC', open: () => openExplorer(null) },
     { id: 'recycle', icon: 'recycle', label: 'Corbeille', open: () => openExplorer('shell:recycle') },
     { id: 'network', icon: 'network', label: 'Réseau', open: () => openExplorer('shell:network') },
@@ -413,9 +447,9 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       <div class="w10-wins"></div>
       <div class="w10-taskbar"></div>
       <div class="w10-layer"></div></div>`;
-    const deskEl = root.querySelector<HTMLElement>('.w10-desk')!;
+    const deskEl = own<HTMLElement>('.w10-desk')!;
     let last = { id: '', at: 0 };
-    root.querySelectorAll<HTMLElement>('[data-icon]').forEach((n) =>
+    ownAll<HTMLElement>('[data-icon]').forEach((n) =>
       n.addEventListener('pointerup', (e) => {
         e.stopPropagation();
         const id = n.dataset.icon!;
@@ -431,16 +465,16 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         last = { id, at: t };
         selIcon = id;
         menu = null;
-        root.querySelectorAll('.w10-icon').forEach((x) => x.classList.toggle('sel', (x as HTMLElement).dataset.icon === id));
+        ownAll('.w10-icon').forEach((x) => x.classList.toggle('sel', (x as HTMLElement).dataset.icon === id));
         renderLayer();
       }),
     );
-    const icons = root.querySelector<HTMLElement>('.w10-icons')!;
+    const icons = own<HTMLElement>('.w10-icons')!;
     icons.addEventListener('pointerup', (e) => {
       if (e.target === icons) {
         selIcon = null;
         menu = null;
-        root.querySelectorAll('.w10-icon.sel').forEach((x) => x.classList.remove('sel'));
+        ownAll('.w10-icon.sel').forEach((x) => x.classList.remove('sel'));
         renderLayer();
       }
     });
@@ -458,7 +492,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   // ---------------------------------------------------------------- gestionnaire de fenêtres
   const area = () => {
-    const w = root.querySelector<HTMLElement>('.w10-wins');
+    const w = own<HTMLElement>('.w10-wins');
     return { w: w?.clientWidth || 1000, h: w?.clientHeight || 560 };
   };
 
@@ -515,8 +549,11 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     }
     wins.splice(i, 1);
     if (id === 'cmd') term = null;
+    if (id === 'rdp') rdpEl = null;
+    if (id === 'dsa') dsaEl = null;
+    if (id === 'mstsc') rdpStep = 'form';
     if (id === 'notepad') notepad = { ...notepad, path: null, name: 'Sans titre', content: '', saved: '', readOnly: false, menu: null, saveAs: false };
-    root.querySelector(`[data-win="${id}"]`)?.remove();
+    own(`[data-win="${id}"]`)?.remove();
     renderTaskbar();
     applyGeometry();
   };
@@ -535,7 +572,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   const applyGeometry = () => {
     const act = activeId();
     wins.forEach((w, i) => {
-      const e = root.querySelector<HTMLElement>(`[data-win="${w.id}"]`);
+      const e = own<HTMLElement>(`[data-win="${w.id}"]`);
       if (!e) return;
       e.style.zIndex = String(10 + i);
       e.classList.toggle('max', w.max);
@@ -560,18 +597,20 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     }
     if (id === 'cmd') return `${APPS.cmd.title}`;
     if (id === 'web' && d.webApp) return `${d.webApp.title} et 2 pages de plus - Profil 1 - Microsoft Edge`;
+    if (id === 'rdp') return `${rdpTarget.toUpperCase()} - Connexion Bureau à distance`;
+    if (id === 'dsa') return 'Utilisateurs et ordinateurs Active Directory';
     return APPS[id].title;
   };
   const winIcon = (id: AppId) => (id === 'explorer' ? explorerUi.icon() : id === 'viewer' && viewer ? viewerApp(viewer.node.name).icon : APPS[id].icon);
 
   const syncWindows = () => {
-    const layer = root.querySelector<HTMLElement>('.w10-wins');
+    const layer = own<HTMLElement>('.w10-wins');
     if (!layer) return;
-    layer.querySelectorAll<HTMLElement>('[data-win]').forEach((e) => {
+    layer.querySelectorAll<HTMLElement>(':scope > [data-win]').forEach((e) => {
       if (!wins.some((w) => w.id === e.dataset.win)) e.remove();
     });
     for (const w of wins) {
-      let e = layer.querySelector<HTMLElement>(`[data-win="${w.id}"]`);
+      let e = layer.querySelector<HTMLElement>(`:scope > [data-win="${w.id}"]`);
       if (!e) {
         const def = APPS[w.id];
         e = el('div', { class: `w10-win${def.dialog ? ' dialog' : ''} ${def.theme ?? ''} app-${w.id}` });
@@ -643,7 +682,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       w.y = Math.round(Math.min(a.h - 30, Math.max(0, drag.y + ev.clientY - drag.sy)));
       e.style.left = `${w.x}px`;
       e.style.top = `${w.y}px`;
-      root.querySelector('.w10-snap')?.classList.toggle('on', w.y <= 0 && drag.sy - ev.clientY > 10 && !APPS[w.id].dialog);
+      own('.w10-snap')?.classList.toggle('on', w.y <= 0 && drag.sy - ev.clientY > 10 && !APPS[w.id].dialog);
     });
     const end = (ev: PointerEvent) => {
       if (!drag || ev.pointerId !== drag.id) return;
@@ -654,7 +693,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         w.y = 20;
         applyGeometry();
       }
-      root.querySelector('.w10-snap')?.classList.remove('on');
+      own('.w10-snap')?.classList.remove('on');
     };
     tb.addEventListener('pointerup', end);
     tb.addEventListener('pointercancel', end);
@@ -684,7 +723,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   /** (Re)dessine le contenu d'une fenêtre. */
   const renderBody = (id: AppId) => {
-    const e = root.querySelector<HTMLElement>(`[data-win="${id}"]`);
+    const e = own<HTMLElement>(`[data-win="${id}"]`);
     if (!e) return;
     const t = e.querySelector('.tb-title');
     if (t) t.textContent = winTitle(id);
@@ -692,6 +731,55 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     if (ic) ic.innerHTML = ico(winIcon(id), 16);
     if (id === 'viewer' && viewer) e.dataset.vw = viewerApp(viewer.node.name).cls;
     const body = e.querySelector<HTMLElement>('.w10-wb')!;
+    if (id === 'rdp') {
+      if (!rdpEl) {
+        rdpEl = buildUserDesktop({
+          office: d.office,
+          net: d.net,
+          desk: { id: 'SRV', pcName: 'SRV-01', userId: d.office.pc('SRV-01')?.user ?? null },
+          minutes: d.minutes,
+          toast: d.toast,
+          onReboot: d.onReboot,
+          server: {
+            onLogoff: () => {
+              rdpEl = null;
+              closeApp('rdp');
+              showMsg({ title: 'Connexion Bureau à distance', icon: 'info', text: 'Votre session à distance s’est terminée.', detail: 'Vous vous êtes déconnecté de SRV-01.', buttons: [{ label: 'OK', primary: true }] });
+            },
+          },
+        });
+        rdpEl.classList.add('rdp-inner');
+      }
+      if (!body.contains(rdpEl)) {
+        body.innerHTML = `<div class="rdp-bar"><span>📌</span><b>${escapeHtml(rdpTarget.toUpperCase())}</b><span class="sig">▂▄▆█</span></div>`;
+        body.append(rdpEl);
+      }
+      return;
+    }
+    if (id === 'dsa') {
+      if (!body.querySelector('.mmc')) {
+        dsaEl ??= buildAdConsole(d.office, (text, kind) => d.toast(text, kind));
+        body.innerHTML = `<div class="mmc dsa"><div class="mmc-menu"><span>Fichier</span><span>Action</span><span>Affichage</span><span>?</span></div>
+          <div class="mmc-tb"><button disabled>${ico('back', 12)}</button><button disabled>${ico('forward', 12)}</button><i></i><button title="Actualiser" data-dsa="refresh">${ico('refresh', 14)}</button><button title="Rechercher">${ico('search', 14)}</button><i></i><button title="Nouvel utilisateur">${ico('user', 14)}</button></div>
+          <div class="dsa-main"><div class="dsa-tree">
+            <div class="dv">${ico('aduc', 16)} Utilisateurs et ordinateurs Active Directory [SRV-01.entreprise.local]</div>
+            <div class="dv" style="padding-left:18px">${ico('chevron', 8)} ${ico('folder', 16)} Requêtes enregistrées</div>
+            <div class="dv" style="padding-left:18px">${ico('chevronDown', 8)} ${ico('network', 16)} entreprise.local</div>
+            ${['Builtin', 'Computers', 'Domain Controllers', 'ForeignSecurityPrincipals', 'Managed Service Accounts', 'Users'].map((n) => `<div class="dv" style="padding-left:40px">${ico('folder', 16)} ${n}</div>`).join('')}
+            <div class="dv sel" style="padding-left:40px">${ico('chevronDown', 8)} ${ico('folderOpen', 16)} ENTREPRISE</div>
+            ${['Comptabilité', 'Commercial', 'Direction', 'RH', 'Juridique', 'Informatique', 'Groupes'].map((n) => `<div class="dv" style="padding-left:62px">${ico('folder', 16)} ${n}</div>`).join('')}
+          </div><div class="dsa-pane"></div></div><div class="cp-status">${Object.keys(d.office.state.ad.users).length} objet(s) — Domaine entreprise.local — Contrôleur de domaine SRV-01</div></div>`;
+        body.querySelector('.dsa-pane')!.append(dsaEl);
+        body.querySelector('[data-dsa="refresh"]')?.addEventListener('click', () => {
+          dsaEl = buildAdConsole(d.office, (text, kind) => d.toast(text, kind));
+          body.querySelector('.dsa-pane')!.replaceChildren(dsaEl);
+        });
+        body.addEventListener('keydown', (e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        });
+      }
+      return;
+    }
     if (id === 'web' && d.webApp) {
       if (!body.querySelector('.edge')) {
         webEl ??= d.webApp.build();
@@ -754,15 +842,15 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   /** Redessine toutes les fenêtres (sauf la console) — l'état du poste a pu changer. */
   const refreshAll = () => {
-    for (const w of wins) if (w.id !== 'cmd' && w.id !== 'web') renderBody(w.id);
-    const tray = root.querySelector('.tray-net-slot');
+    for (const w of wins) if (!['cmd', 'web', 'rdp', 'dsa'].includes(w.id)) renderBody(w.id);
+    const tray = own('.tray-net-slot');
     if (tray) tray.innerHTML = trayNetIcon();
   };
 
   // ---------------------------------------------------------------- barre des tâches
-  const PINNED: AppId[] = d.webApp ? ['web', 'explorer', 'outlook'] : ['explorer', 'outlook'];
+  const PINNED: AppId[] = srvMode ? ['servermgr', 'explorer', 'cmd'] : d.webApp ? ['web', 'explorer', 'outlook', 'mstsc'] : ['explorer', 'outlook'];
   const renderTaskbar = () => {
-    const tb = root.querySelector<HTMLElement>('.w10-taskbar');
+    const tb = own<HTMLElement>('.w10-taskbar');
     if (!tb) return;
     const act = activeId();
     const apps = [...PINNED, ...wins.map((w) => w.id).filter((id) => !PINNED.includes(id) && (!APPS[id].dialog || id === 'run'))];
@@ -904,7 +992,17 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   // ---------------------------------------------------------------- catalogue (Démarrer, recherche, Exécuter)
   type Entry = { label: string; kind: string; icon: string; kw: string[]; run: () => void };
-  const CATALOG: Entry[] = [
+  const CATALOG_ALL: Entry[] = [
+    { label: 'Connexion Bureau à distance', kind: 'Application', icon: 'rdp', kw: ['mstsc', 'mstsc.exe', 'rdp', 'bureau à distance', 'connexion bureau', 'remote', 'tse'], run: () => openApp('mstsc') },
+    ...(srvMode
+      ? [
+          { label: 'Gestionnaire de serveur', kind: 'Application', icon: 'servermgr', kw: ['servermanager', 'gestionnaire de serveur', 'serveur'], run: () => openApp('servermgr') },
+          { label: 'Utilisateurs et ordinateurs Active Directory', kind: 'Outils d’administration Windows', icon: 'aduc', kw: ['dsa.msc', 'dsa', 'active directory', 'ad', 'utilisateurs', 'annuaire', 'aduc'], run: () => openApp('dsa') },
+          { label: 'DHCP', kind: 'Outils d’administration Windows', icon: 'dhcp', kw: ['dhcpmgmt.msc', 'dhcp'], run: () => toolInfo('DHCP') },
+          { label: 'DNS', kind: 'Outils d’administration Windows', icon: 'dns', kw: ['dnsmgmt.msc', 'dns'], run: () => toolInfo('DNS') },
+          { label: 'Gestion des stratégies de groupe', kind: 'Outils d’administration Windows', icon: 'gpo', kw: ['gpmc.msc', 'gpo', 'stratégie', 'stratégies de groupe'], run: () => toolInfo('GPO') },
+        ]
+      : []),
     ...(d.webApp ? [{ label: d.webApp.title, kind: 'Application web (Microsoft Edge)', icon: 'edge', kw: ['edge', 'navigateur', 'internet', 'helpdesk', 'glpi', 'ticket', 'tickets'], run: () => openApp('web') }] : []),
     { label: 'Invite de commandes', kind: 'Application', icon: 'cmd', kw: ['cmd', 'cmd.exe', 'invite', 'commande', 'console', 'terminal', 'powershell', 'ipconfig', 'ping'], run: () => openApp('cmd') },
     { label: 'Explorateur de fichiers', kind: 'Application', icon: 'folder', kw: ['explorer', 'explorateur', 'fichiers', 'ce pc', 'dossier', 'lecteur'], run: () => openExplorer(null) },
@@ -923,6 +1021,15 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     { label: 'Exécuter', kind: 'Application', icon: 'run', kw: ['exécuter', 'executer', 'run'], run: () => openApp('run') },
     { label: 'Résoudre les problèmes de réseau', kind: 'Paramètres système', icon: 'eth', kw: ['diagnostic', 'dépannage', 'résoudre', 'troubleshoot'], run: () => showMsg({ title: 'Diagnostics du réseau Windows', icon: 'info', text: diagnose(), buttons: [{ label: 'Fermer', primary: true }] }) },
   ];
+  const CATALOG: Entry[] = srvMode ? CATALOG_ALL.filter((e) => !['Outlook', 'Wireshark', 'Imprimantes et scanners', 'Courrier (Microsoft Outlook)'].includes(e.label)) : CATALOG_ALL;
+  const toolInfo = (tool: string) => {
+    const txt: Record<string, string> = {
+      DHCP: 'Serveur DHCP srv-01.entreprise.local\n\nÉtendues IPv4 :\n• [192.168.10.0] Commercial (VLAN 10) — active\n• [192.168.20.0] Comptabilité (VLAN 20) — active\n• [192.168.30.0] Imprimantes (VLAN 30) — active\n\nLes postes obtiennent leur adresse via le relais DHCP (ip helper-address) du routeur.',
+      DNS: 'Serveur DNS SRV-01\n\nZones de recherche directes :\n• entreprise.local (intégrée à Active Directory)\n   srv-01 / srv-fichiers → 192.168.99.10\n   imp-compta → 192.168.30.10\n\nRedirecteurs : 1.1.1.1, 8.8.8.8',
+      GPO: 'Gestion des stratégies de groupe — forêt entreprise.local\n\n• Default Domain Policy (mots de passe : 12 caractères, complexité, expiration 90 jours, verrouillage après 5 essais)\n• Lecteurs réseau (P:, S:, T:, L:, H: selon les groupes)\n• Imprimantes par service\n• Restreindre l’accès aux Paramètres',
+    };
+    showMsg({ title: tool === 'GPO' ? 'Gestion des stratégies de groupe' : tool, icon: 'info', text: txt[tool] ?? tool, buttons: [{ label: 'Fermer', primary: true }] });
+  };
   const searchResults = (q: string): Entry[] => {
     const t = q.trim().toLowerCase();
     if (!t) return [];
@@ -991,7 +1098,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
 
   // ---------------------------------------------------------------- couche des menus (Démarrer, volets, menus contextuels)
   const renderLayer = () => {
-    const layer = root.querySelector<HTMLElement>('.w10-layer');
+    const layer = own<HTMLElement>('.w10-layer');
     if (!layer) return;
     const u = user();
     let html = '<div class="w10-snap"></div>';
@@ -1010,8 +1117,12 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
           <button class="st-r" data-st="settings" title="Paramètres">${ico('settings', 16)}</button>
           <button class="st-r" data-st="power" title="Marche/Arrêt">${ico('power', 16)}</button></div>
         <div class="st-list">${[...groups.entries()].map(([k, list]) => `<div class="st-letter">${k}</div>${list.map((e) => `<button class="st-item" data-run="${escapeHtml(e.label)}">${ico(e.icon, 24)}<span>${escapeHtml(e.label)}</span></button>`).join('')}`).join('')}</div>
-        <div class="st-tiles"><div class="st-gh">Productivité</div><div class="st-grid">${tile('Outlook', 'outlook', 'outlook', 'wide blue')}${tile('Explorateur', 'folder', 'explorer', 'yellow')}${tile('Paramètres', 'settings', 'settings', 'grey')}</div>
-          <div class="st-gh">Outils du support</div><div class="st-grid">${tile('Invite de commandes', 'cmd', 'cmd', 'dark')}${tile('Connexions réseau', 'adapter', 'ncpa', 'blue2')}${tile('Gestionnaire des tâches', 'chip', 'taskmgr', 'teal')}${tile('Wireshark', 'wireshark', 'wireshark', 'navy')}${tile('Imprimantes', 'printer', 'printers', 'grey')}${tile('Périphériques', 'devmgr', 'devices', 'blue2')}</div></div>
+        ${
+          srvMode
+            ? `<div class="st-tiles"><div class="st-gh">Windows Server</div><div class="st-grid">${tile('Gestionnaire de serveur', 'servermgr', 'servermgr', 'wide blue')}${tile('Explorateur', 'folder', 'explorer', 'yellow')}${tile('Utilisateurs et ordinateurs AD', 'aduc', 'dsa', 'wide blue2')}${tile('Invite de commandes', 'cmd', 'cmd', 'dark')}${tile('Gestionnaire des tâches', 'chip', 'taskmgr', 'teal')}${tile('Panneau de configuration', 'thispc', 'control', 'grey')}</div></div>`
+            : `<div class="st-tiles"><div class="st-gh">Productivité</div><div class="st-grid">${tile('Outlook', 'outlook', 'outlook', 'wide blue')}${tile('Explorateur', 'folder', 'explorer', 'yellow')}${tile('Paramètres', 'settings', 'settings', 'grey')}</div>
+          <div class="st-gh">Outils du support</div><div class="st-grid">${tile('Invite de commandes', 'cmd', 'cmd', 'dark')}${tile('Connexions réseau', 'adapter', 'ncpa', 'blue2')}${tile('Bureau à distance', 'rdp', 'mstsc', 'teal')}${tile('Wireshark', 'wireshark', 'wireshark', 'navy')}${tile('Imprimantes', 'printer', 'printers', 'grey')}${tile('Gestionnaire des tâches', 'chip', 'taskmgr', 'blue2')}</div></div>`
+        }
         ${
           menu === 'power'
             ? `<div class="st-pop power"><button data-st="sleep">${ico('sleep', 16)} Mettre en veille</button><button data-st="shutdown">${ico('power', 16)} Arrêter</button><button data-st="reboot">${ico('restart', 16)} Redémarrer</button></div>`
@@ -1081,6 +1192,12 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   };
 
   const signOut = () => {
+    if (d.server) {
+      pc().user = null;
+      d.office.changed();
+      d.server.onLogoff();
+      return;
+    }
     lastLogin = pc().user;
     pc().user = null;
     pc().sessionGroups = [];
@@ -1176,7 +1293,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
           menu = 'search';
           renderLayer();
           renderTaskbar();
-          setTimeout(() => root.querySelector<HTMLInputElement>('#tk-q')?.focus(), 0);
+          setTimeout(() => own<HTMLInputElement>('#tk-q')?.focus(), 0);
           return;
         } else if (a === 'system') openSettings('system');
         else if (a === 'settings' || a === 'taskbar') openSettings(a === 'taskbar' ? 'managed:Personnalisation' : 'home');
@@ -1770,9 +1887,78 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       <div class="ws-status"><span>● Ethernet: &lt;capture en direct en cours&gt;</span><span class="sp"></span><span>Paquets : ${frames.length} · Affichés : ${shown.length} (${frames.length ? Math.round((shown.length / frames.length) * 1000) / 10 : 0}%)</span><span>Profil : Default</span></div></div>`;
   };
 
+  // ---------------------------------------------------------------- Connexion Bureau à distance (mstsc)
+  const mstscHtml = () => {
+    const banner = `<div class="mstsc-banner">${ico('rdp', 34)}<div><small>Connexion Bureau à distance</small><b>Connexion Bureau<br>à distance</b></div></div>`;
+    if (rdpStep === 'cred') {
+      return `<div class="mstsc-cred"><div class="sec-h">Sécurité Windows</div><h3>Entrer vos informations d’identification</h3><p>Ces informations d’identification seront utilisées pour vous connecter à ${escapeHtml(rdpTarget)}.</p>
+        <div class="sec-f"><input id="rdp-user" value="${escapeHtml(rdpUser)}" placeholder="Nom d’utilisateur" autocomplete="off" spellcheck="false"><input id="rdp-pw" type="password" placeholder="Mot de passe" autocomplete="off"><small>Domaine : ENTREPRISE</small>
+        <label class="chk"><input type="checkbox"> Mémoriser mes informations</label><button class="lg-link dark" data-a="rdp-other">Plus de choix</button></div>
+        <div class="sec-btns"><button class="w10-btn primary" data-a="rdp-ok">OK</button><button class="w10-btn" data-a="rdp-cancel">Annuler</button></div></div>`;
+    }
+    if (rdpStep === 'cert') {
+      return `<div class="dlg-pad"><div class="row">${ico('warnBadge', 32)}<b>L’identité de l’ordinateur distant ne peut pas être vérifiée. Voulez-vous vous connecter malgré tout ?</b></div>
+        <p>L’ordinateur distant n’a pas pu être authentifié en raison de problèmes avec son certificat de sécurité. Il peut être dangereux de continuer.</p>
+        <fieldset><legend>Nom du certificat</legend><p>Nom dans le certificat provenant de l’ordinateur distant :<br><b>SRV-01.entreprise.local</b></p></fieldset>
+        <fieldset><legend>Erreurs de certificat</legend><p>${ico('warnBadge', 14)} Le certificat provient d’une autorité de certification non approuvée.</p></fieldset>
+        <label class="chk"><input type="checkbox" id="rdp-trust"> Ne pas me redemander pour les connexions à cet ordinateur</label></div>
+        <div class="w10-dlg-f"><button class="w10-btn" disabled>Afficher le certificat…</button><button class="w10-btn primary" data-a="rdp-yes">Oui</button><button class="w10-btn" data-a="rdp-cancel">Non</button></div>`;
+    }
+    if (rdpStep === 'connecting') {
+      return `${banner}<div class="dlg-pad center">${spinner()}<p>Lancement de la connexion à distance…<br><small>Configuration de la session à distance…</small></p></div><div class="w10-dlg-f"><button class="w10-btn" data-a="rdp-cancel">Annuler</button></div>`;
+    }
+    return `${banner}<div class="dlg-pad"><div class="frm"><label>Ordinateur :</label><input id="rdp-host" value="${escapeHtml(rdpTarget)}" spellcheck="false" autocomplete="off" list="rdp-hist"><datalist id="rdp-hist"><option>SRV-01</option><option>SRV-01.entreprise.local</option><option>192.168.99.10</option></datalist>
+      <label>Nom d’utilisateur :</label><span class="muted">${rdpUser ? escapeHtml(rdpUser) : 'Aucun spécifié'}</span></div>
+      <p class="muted small">Le nom de l’ordinateur est vide. Entrez le nom complet de l’ordinateur distant.</p></div>
+      <div class="w10-dlg-f sp"><button class="w10-btn" disabled>▾ Afficher les options</button><span class="sp"></span><button class="w10-btn primary" data-a="rdp-connect">Connexion</button><button class="w10-btn" data-a="rdp-help">Aide</button></div>`;
+  };
+
+  // ---------------------------------------------------------------- Gestionnaire de serveur
+  const serverMgrHtml = () => {
+    const users = Object.values(d.office.state.ad.users);
+    const lockedN = users.filter((u) => u.locked).length;
+    const disabledN = users.filter((u) => !u.enabled).length;
+    const ok = (bad: number | boolean) => (bad ? '<i class="sm-bad"></i>' : '<i class="sm-ok"></i>');
+    const role = (icon: string, name: string, n: number, events: number) => `<div class="sm-role"><div class="sm-rh${events ? ' bad' : ''}">${ico(icon, 18)} <b>${name}</b><span>${n}</span></div>
+      <div class="sm-row">${ok(0)} Facilité de gestion</div><div class="sm-row${events ? ' bad' : ''}">${ok(events)} Événements${events ? ` <b>${events}</b>` : ''}</div><div class="sm-row">${ok(0)} Services</div><div class="sm-row">${ok(0)} Performances</div><div class="sm-row">${ok(0)} Résultats BPA</div></div>`;
+    let main: string;
+    if (smPage === 'local') {
+      const ip = d.net.hostIp('SRV-01');
+      main = `<div class="sm-title">PROPRIÉTÉS <small>Pour SRV-01</small></div><div class="sm-props">
+        <span>Nom de l’ordinateur</span><b class="lnk">SRV-01</b><span>Dernières mises à jour installées</span><b class="lnk">Aujourd’hui à 03:12</b>
+        <span>Domaine</span><b class="lnk">entreprise.local</b><span>Windows Update</span><b class="lnk">Télécharger les mises à jour uniquement</b>
+        <span>Pare-feu Windows Defender</span><b class="lnk">Domaine : Actif</b><span>Antivirus Microsoft Defender</span><b class="lnk">Protection en temps réel : Activé</b>
+        <span>Gestion à distance</span><b class="lnk">Activé</b><span>Configuration de sécurité renforcée d’IE</span><b class="lnk">Actif</b>
+        <span>Bureau à distance</span><b class="lnk">Activé</b><span>Fuseau horaire</span><b class="lnk">(UTC+01:00) Bruxelles, Copenhague, Madrid, Paris</b>
+        <span>Association de cartes réseau</span><b class="lnk">Désactivé</b><span>ID de produit</span><b class="lnk">00454-60000-00001-AA000 (activé)</b>
+        <span>Ethernet0</span><b class="lnk">${escapeHtml(ip.ip ?? '—')}, IPv6 activé</b><span>Processeurs</span><b>Intel(R) Xeon(R) Silver 4310 CPU @ 2.10GHz</b>
+        <span>Système d’exploitation</span><b>Microsoft Windows Server 2022 Standard</b><span>Mémoire (RAM) installée</span><b>32 Go</b></div>`;
+    } else if (smPage === 'adds') {
+      main = `<div class="sm-title">SERVEURS <small>Tous les serveurs | 1 au total</small></div><table class="pq"><tr><th>Nom du serveur</th><th>Adresse IPv4</th><th>Facilité de gestion</th><th>Dernière mise à jour</th><th>Activation de Windows</th></tr><tr><td>SRV-01</td><td>192.168.99.10</td><td>En ligne - Compteurs de performances non démarrés</td><td>${formatTime(d.minutes())}</td><td>00454-60000-00001-AA000 (activé)</td></tr></table>
+        <div class="sm-title">ÉVÉNEMENTS <small>${lockedN + disabledN} au total</small></div><table class="pq"><tr><th>Nom du serveur</th><th>ID</th><th>Gravité</th><th>Source</th><th>Journal</th><th>Message</th></tr>
+        ${users.filter((u) => u.locked).map((u) => `<tr><td>SRV-01</td><td>4740</td><td>Avertissement</td><td>Microsoft-Windows-Security-Auditing</td><td>Sécurité</td><td>Un compte d’utilisateur a été verrouillé : ${escapeHtml(u.login)}</td></tr>`).join('')}
+        ${users.filter((u) => !u.enabled).map((u) => `<tr><td>SRV-01</td><td>4725</td><td>Informations</td><td>Microsoft-Windows-Security-Auditing</td><td>Sécurité</td><td>Un compte d’utilisateur a été désactivé : ${escapeHtml(u.login)}</td></tr>`).join('') || (lockedN ? '' : '<tr><td colspan="6" class="muted">Aucun événement.</td></tr>')}</table>
+        <p><button class="w10-btn" data-a="sm-dsa">Ouvrir Utilisateurs et ordinateurs Active Directory</button></p>`;
+    } else {
+      main = `<div class="sm-title">TABLEAU DE BORD</div><div class="sm-welcome"><div class="sm-w-l"><b>CONFIGURER CE SERVEUR LOCAL</b></div><div class="sm-w-r">
+        <div><i>1</i> <span class="lnk">Configurer ce serveur local</span></div><div><i>2</i> <span class="lnk">Ajouter des rôles et des fonctionnalités</span></div><div><i>3</i> <span class="lnk">Ajouter d’autres serveurs à gérer</span></div><div><i>4</i> <span class="lnk">Créer un groupe de serveurs</span></div><div><i>5</i> <span class="lnk">Connecter ce serveur aux services cloud</span></div></div></div>
+        <div class="sm-title">RÔLES ET GROUPES DE SERVEURS <small>Rôles : 4 | Groupes de serveurs : 1 | Nombre total de serveurs : 1</small></div>
+        <div class="sm-roles">${role('aduc', 'AD DS', 1, lockedN + disabledN)}${role('dhcp', 'DHCP', 1, 0)}${role('dns', 'DNS', 1, 0)}${role('server', 'Services de fichiers et de stockage', 1, 0)}${role('thispc', 'Serveur local', 1, lockedN)}${role('server', 'Tous les serveurs', 1, lockedN + disabledN)}</div>`;
+    }
+    const nav = (id: string, icon: string, label: string) => `<button class="sm-nav${smPage === id ? ' on' : ''}" data-sm="${id}">${ico(icon, 16)} ${label}</button>`;
+    return `<div class="sm"><div class="sm-top"><span class="sm-crumb">Gestionnaire de serveur ▸ <b>${smPage === 'dash' ? 'Tableau de bord' : smPage === 'local' ? 'Serveur local' : 'AD DS'}</b></span><span class="sp"></span>
+      <button class="sm-menu" data-a="sm-refresh">${ico('refresh', 14)}</button><span class="sm-flag">⚑</span><button class="sm-menu">Gérer</button><button class="sm-menu" data-a="sm-tools">Outils</button><button class="sm-menu">Afficher</button><button class="sm-menu">Aide</button></div>
+      ${smTools ? `<div class="w10-ctx sm-tools"><button data-a="sm-dsa">Utilisateurs et ordinateurs Active Directory</button><button data-a="sm-dhcp">DHCP</button><button data-a="sm-dns">DNS</button><button data-a="sm-gpo">Gestion des stratégies de groupe</button><hr><button data-a="sm-cmd">Invite de commandes</button><button data-a="sm-tm">Gestionnaire des tâches</button><button disabled>Observateur d’événements</button><button disabled>Services</button></div>` : ''}
+      <div class="sm-body"><nav class="sm-side">${nav('dash', 'selectAll', 'Tableau de bord')}${nav('local', 'thispc', 'Serveur local')}${nav('adds', 'server', 'Tous les serveurs')}${nav('adds', 'aduc', 'AD DS')}<button class="sm-nav" data-a="sm-dhcp">${ico('dhcp', 16)} DHCP</button><button class="sm-nav" data-a="sm-dns">${ico('dns', 16)} DNS</button><button class="sm-nav" data-a="sm-files">${ico('folder', 16)} Services de fichiers et d…</button></nav><div class="sm-main">${main}</div></div></div>`;
+  };
+
   const APP_HTML: Record<AppId, () => string> = {
     cmd: () => '',
     web: () => '',
+    rdp: () => '',
+    dsa: () => '',
+    mstsc: mstscHtml,
+    servermgr: serverMgrHtml,
     explorer: () => explorerUi.html(),
     notepad: notepadHtml,
     viewer: viewerHtml,
@@ -2017,6 +2203,17 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
       selectedMail = n.dataset.mail!;
       re();
     });
+    all('[data-sm]', 'click', (n) => {
+      smPage = n.dataset.sm as 'dash' | 'local' | 'adds';
+      smTools = false;
+      re();
+    });
+    for (const sel of ['#rdp-host', '#rdp-user', '#rdp-pw'])
+      q<HTMLInputElement>(sel)?.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') (body.querySelector(sel === '#rdp-host' ? '[data-a="rdp-connect"]' : '[data-a="rdp-ok"]') as HTMLElement | null)?.click();
+      });
+    if (id === 'mstsc') setTimeout(() => (q<HTMLInputElement>('#rdp-pw') ?? q<HTMLInputElement>('#rdp-host'))?.focus(), 0);
     all('[data-junk]', 'click', (n) => {
       olJunkSel = Number(n.dataset.junk);
       re();
@@ -2040,7 +2237,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         const wasDirty = notepad.content !== notepad.saved;
         notepad.content = ta.value;
         if (wasDirty !== (notepad.content !== notepad.saved)) {
-          const t = root.querySelector('[data-win="notepad"] .tb-title');
+          const t = own('[data-win="notepad"] .tb-title');
           if (t) t.textContent = winTitle('notepad');
         }
         pos();
@@ -2484,6 +2681,78 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
         case 'ws-refresh':
           wsSel = null;
           break;
+        // Bureau à distance
+        case 'rdp-help':
+          showMsg({ title: 'Connexion Bureau à distance', icon: 'info', text: 'Entrez le nom ou l’adresse IP de l’ordinateur distant (ex. SRV-01), puis vos identifiants du domaine (ENTREPRISE\\votre_login).', detail: 'Seuls les membres des groupes autorisés (administrateurs du support) peuvent ouvrir une session à distance sur le contrôleur de domaine.', buttons: [{ label: 'OK', primary: true }] });
+          return;
+        case 'rdp-connect': {
+          rdpTarget = q<HTMLInputElement>('#rdp-host')!.value.trim();
+          if (!rdpTarget) return;
+          const err = d.office.rdpLogon(host, rdpTarget, 'x', 'x');
+          if (err?.kind === 'net') {
+            showMsg({ title: 'Connexion Bureau à distance', icon: 'err', text: err.error, buttons: [{ label: 'OK', primary: true }, { label: 'Aide' }] });
+            return;
+          }
+          rdpUser ||= `ENTREPRISE\\${pc().user ?? ''}`;
+          rdpStep = 'cred';
+          break;
+        }
+        case 'rdp-other':
+          rdpUser = '';
+          break;
+        case 'rdp-ok': {
+          rdpUser = q<HTMLInputElement>('#rdp-user')!.value.trim();
+          const pw = q<HTMLInputElement>('#rdp-pw')!.value;
+          const err = d.office.rdpLogon(host, rdpTarget, rdpUser, pw);
+          if (err) {
+            if (err.kind === 'cred') rdpStep = 'cred';
+            else rdpStep = 'form';
+            showMsg({ title: err.kind === 'deny' ? 'Connexion Bureau à distance' : 'Sécurité Windows', icon: err.kind === 'deny' ? 'warn' : 'err', text: err.error, buttons: [{ label: 'OK', primary: true }] });
+            break;
+          }
+          if (rdpCertOk) {
+            rdpStep = 'connecting';
+            setTimeout(() => finishRdp(), 1400);
+          } else rdpStep = 'cert';
+          break;
+        }
+        case 'rdp-yes':
+          rdpCertOk = !!q<HTMLInputElement>('#rdp-trust')?.checked;
+          rdpStep = 'connecting';
+          re();
+          setTimeout(() => finishRdp(), 1400);
+          return;
+        case 'rdp-cancel':
+          closeApp('mstsc');
+          return;
+        // Gestionnaire de serveur
+        case 'sm-tools':
+          smTools = !smTools;
+          break;
+        case 'sm-refresh':
+          smTools = false;
+          break;
+        case 'sm-dsa':
+          smTools = false;
+          openApp('dsa');
+          return;
+        case 'sm-dhcp':
+        case 'sm-dns':
+        case 'sm-gpo':
+          smTools = false;
+          toolInfo(a === 'sm-dhcp' ? 'DHCP' : a === 'sm-dns' ? 'DNS' : 'GPO');
+          break;
+        case 'sm-files':
+          d.toast('Services de fichiers : partages gérés depuis HelpDesk Pro › Serveur de fichiers (\\\\SRV-FICHIERS).', 'info');
+          return;
+        case 'sm-cmd':
+          smTools = false;
+          openApp('cmd');
+          return;
+        case 'sm-tm':
+          smTools = false;
+          openApp('taskmgr');
+          return;
         // Exécuter
         case 'run-ok': {
           const v = q<HTMLInputElement>('#run-q')!.value;
@@ -2514,15 +2783,32 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   // horloge et état du réseau dans la barre des tâches
   const timer = setInterval(() => {
     if (!root.isConnected) return clearInterval(timer);
-    const c = root.querySelector('.tk-clock span');
+    const c = own('.tk-clock span');
     if (c) c.textContent = formatTime(d.minutes());
-    const tray = root.querySelector('.tray-net-slot');
+    const tray = own('.tray-net-slot');
     if (tray) {
       const html = trayNetIcon();
       if (tray.innerHTML !== html) tray.innerHTML = html;
     }
   }, 2000);
 
+  function finishRdp() {
+    if (!root.isConnected) return;
+    closeApp('mstsc');
+    rdpStep = 'form';
+    rdpEl = null;
+    openApp('rdp');
+    const w = wins.find((x) => x.id === 'rdp');
+    if (w) w.max = true;
+    applyGeometry();
+    renderBody('rdp');
+  }
+  // une page web (HelpDesk Pro) peut demander d'ouvrir une application du poste
+  root.addEventListener('w10-launch', (e) => {
+    const id = (e as CustomEvent<string>).detail as AppId;
+    if (APPS[id]) openApp(id);
+  });
+  if (srvMode) wins.push({ id: 'servermgr', x: 20, y: 10, w: 900, h: 560, min: false, max: true });
   if (d.webApp?.autoOpen) {
     wins.push({ id: 'web', x: 20, y: 10, w: 900, h: 560, min: false, max: true });
   }
