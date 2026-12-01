@@ -65,10 +65,11 @@ def dossier_documents():
 def temps_chrome(microsecondes):
     """Convertit un timestamp WebKit/Chrome (µs depuis 1601) en date lisible."""
     try:
-        if not microsecondes:
+        micro = int(microsecondes or 0)
+        if micro <= 0:
             return ""
         base = datetime(1601, 1, 1, tzinfo=timezone.utc)
-        return (base + timedelta(microseconds=int(microsecondes))).strftime("%Y-%m-%d %H:%M")
+        return (base + timedelta(microseconds=micro)).strftime("%Y-%m-%d %H:%M")
     except Exception:
         return ""
 
@@ -76,9 +77,10 @@ def temps_chrome(microsecondes):
 def temps_unix_us(microsecondes):
     """Convertit un timestamp Firefox (µs depuis 1970) en date lisible."""
     try:
-        if not microsecondes:
+        micro = int(microsecondes or 0)
+        if micro <= 0:
             return ""
-        return datetime.fromtimestamp(int(microsecondes) / 1_000_000).strftime("%Y-%m-%d %H:%M")
+        return datetime.fromtimestamp(micro / 1_000_000).strftime("%Y-%m-%d %H:%M")
     except Exception:
         return ""
 
@@ -192,7 +194,9 @@ def chromium_favoris(profil_dir):
         data = json.load(f)
     for racine in data.get("roots", {}).values():
         if isinstance(racine, dict):
-            parcourir(racine, racine.get("name", ""))
+            # On démarre avec un dossier parent vide : le nom de la racine
+            # (ex. « Barre de favoris ») devient alors le premier niveau.
+            parcourir(racine, "")
     return resultats
 
 
