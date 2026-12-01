@@ -21,11 +21,13 @@ if not exist "%SCRIPT%" (
     goto :fin
 )
 
-rem --- Recherche d'un interpreteur Python ---
+rem --- Recherche d'un interpreteur Python REEL ---
+rem  On teste que l'interpreteur s'execute vraiment : cela ecarte le
+rem  faux "python.exe" de Windows qui ne fait qu'ouvrir le Microsoft Store.
 set "PY="
 for %%C in (py python python3) do (
     if not defined PY (
-        where %%C >nul 2>&1 && set "PY=%%C"
+        %%C -c "import sys" >nul 2>&1 && set "PY=%%C"
     )
 )
 
