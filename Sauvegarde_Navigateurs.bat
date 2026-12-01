@@ -5,50 +5,66 @@ title Sauvegarde des navigateurs - Favoris et mots de passe
 
 rem ============================================================
 rem  Lanceur pour recup_navigateurs.py
-rem  Double-cliquez sur ce fichier. Il verifie Python, installe
-rem  la dependance necessaire, puis ouvre la fenetre du script.
+rem  La fenetre reste TOUJOURS ouverte a la fin (pause).
+rem  Un journal est ecrit a cote : journal_sauvegarde.txt
 rem ============================================================
 
 cd /d "%~dp0"
+set "LOG=%~dp0journal_sauvegarde.txt"
+echo ============ %date% %time% ============> "%LOG%"
 
 set "SCRIPT=%~dp0recup_navigateurs.py"
-
 if not exist "%SCRIPT%" (
-    echo.
     echo [ERREUR] Fichier introuvable : recup_navigateurs.py
-    echo Placez ce .bat dans le meme dossier que recup_navigateurs.py
-    echo.
-    pause
-    exit /b 1
+    echo Placez ce .bat dans le MEME dossier que recup_navigateurs.py
+    echo [ERREUR] recup_navigateurs.py introuvable>> "%LOG%"
+    goto :fin
 )
 
 rem --- Recherche d'un interpreteur Python ---
 set "PY="
-where py >nul 2>&1 && set "PY=py"
-if not defined PY where python >nul 2>&1 && set "PY=python"
+for %%C in (py python python3) do (
+    if not defined PY (
+        where %%C >nul 2>&1 && set "PY=%%C"
+    )
+)
 
 if not defined PY (
     echo.
-    echo [ERREUR] Python n'est pas installe (ou absent du PATH).
-    echo Installez-le depuis https://www.python.org/downloads/
-    echo en cochant "Add Python to PATH", puis relancez ce fichier.
+    echo [ERREUR] Python n'est pas installe, ou absent du PATH.
     echo.
-    pause
+    echo   1. Telechargez Python sur https://www.python.org/downloads/
+    echo   2. IMPORTANT : cochez "Add Python to PATH" pendant l'installation
+    echo   3. Relancez ce fichier .bat
+    echo.
+    echo [ERREUR] Python introuvable>> "%LOG%"
     start "" "https://www.python.org/downloads/"
-    exit /b 1
+    goto :fin
 )
 
-echo Verification de la dependance "cryptography"...
-%PY% -m pip install --quiet --disable-pip-version-check cryptography
+echo Python detecte : %PY%
+%PY% --version
+%PY% --version >> "%LOG%" 2>&1
 
-echo Lancement...
+echo.
+echo Installation de la dependance "cryptography" (une seule fois)...
+%PY% -m pip install --disable-pip-version-check cryptography >> "%LOG%" 2>&1
+
+echo.
+echo Lancement de la fenetre du script...
 echo.
 %PY% "%SCRIPT%"
+set "CODE=%errorlevel%"
+echo Code de sortie du script : %CODE%
+echo Code de sortie du script : %CODE%>> "%LOG%"
 
-if errorlevel 1 (
-    echo.
-    echo Une erreur s'est produite.
-    pause
-)
-
+:fin
+echo.
+echo ---------------------------------------------------------
+echo  Fin. Lisez le message ci-dessus.
+echo  Un journal detaille a ete ecrit dans :
+echo  %LOG%
+echo ---------------------------------------------------------
+echo.
+pause
 endlocal
