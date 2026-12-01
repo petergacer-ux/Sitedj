@@ -110,3 +110,23 @@ describe('lecteurs réseau partagés', () => {
     expect(dir.exec('echo x > \\\\SRV-FICHIERS\\Compta\\x.txt').out).toBe('Accès refusé.');
   });
 });
+
+describe('Bureau à distance (RDP)', () => {
+  it('par adresse IP avec la fiche d’accès, refus si mauvais mot de passe ou simple utilisateur', () => {
+    const { office, net } = setup();
+    const from = 'PC-HELPDESK-01';
+    expect(office.rdpLogon(from, '192.168.99.10', 'ENTREPRISE\\administrateur', 'faux')).toMatchObject({ kind: 'cred' });
+    expect(office.rdpLogon(from, '192.168.99.10', 'ENTREPRISE\\administrateur', 'P@ssw0rd2026')).toEqual({ host: 'SRV-01' });
+    expect(office.pc('SRV-01')?.user).toBe('administrateur');
+    expect(office.rdpLogon(from, 'srv-01', 'tech.helpdesk', 'Helpdesk2026!')).toEqual({ host: 'SRV-01' });
+    expect(office.rdpLogon('PC-COMPTA-01', '192.168.99.10', 'jmartin', 'x')).toMatchObject({ kind: 'cred' });
+    // poste d'un utilisateur par son IP
+    const ip = net.hostIp('PC-COMPTA-02').ip!;
+    expect(office.rdpLogon(from, ip, 'administrateur', 'P@ssw0rd2026')).toEqual({ host: 'PC-COMPTA-02' });
+    // adresse inconnue ou réseau coupé
+    expect(office.rdpLogon(from, '10.0.0.99', 'administrateur', 'P@ssw0rd2026')).toMatchObject({ kind: 'net' });
+    net.host(from)!.nicEnabled = false;
+    net.changed();
+    expect(office.rdpLogon(from, '192.168.99.10', 'administrateur', 'P@ssw0rd2026')).toMatchObject({ kind: 'net' });
+  });
+});

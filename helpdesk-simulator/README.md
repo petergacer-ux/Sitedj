@@ -197,8 +197,15 @@ Outlook, file d’attente d’impression, Courrier (profils Outlook), Wireshark 
 ### 🖥️ Bureau à distance vers le contrôleur de domaine (Active Directory)
 
 La console **Utilisateurs et ordinateurs Active Directory** n’est pas sur les postes : comme en entreprise, on s’y
-connecte en **RDP**. Sur votre PC : icône « Bureau à distance » (ou Démarrer › `mstsc`) › Ordinateur `SRV-01` ›
-Connexion › identifiants `ENTREPRISE\tech.helpdesk` › accepter le certificat. Vous arrivez sur **Windows Server
+connecte en **RDP**, comme sur une VM : icône « Bureau à distance » (ou Démarrer › `mstsc`) › Ordinateur
+**`192.168.99.10`** (ou SRV-01) › Connexion › identifiants de la fiche d’accès › accepter le certificat.
+
+| Identifiant | Mot de passe |
+|---|---|
+| `ENTREPRISE\administrateur` | `P@ssw0rd2026` |
+| `ENTREPRISE\tech.helpdesk` | `Helpdesk2026!` |
+
+On peut aussi prendre la main sur le **poste d’un utilisateur** en tapant son adresse IP (ipconfig ou onglet Parc). Vous arrivez sur **Windows Server
 2022** : Gestionnaire de serveur (tableau de bord des rôles AD DS / DHCP / DNS, événements de verrouillage de
 compte), menu **Outils › Utilisateurs et ordinateurs Active Directory**, DHCP, DNS, GPO. « Se déconnecter » ferme la
 session. Depuis le poste d’un utilisateur, la connexion est **refusée** (seul GG_Admins_Helpdesk a le droit
@@ -296,7 +303,7 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**172 tests** Vitest :
+**173 tests** Vitest :
 
 - **chaque scénario** (42), et la variété des tickets (pas de répétition immédiate) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;

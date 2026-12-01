@@ -156,6 +156,9 @@ export function gpoDrives(ad: AdState, groups: string[], login?: string | null):
   return drives;
 }
 
+/** Fiche d'accès du laboratoire : comptes autorisés en Bureau à distance. */
+export const RDP_PASSWORDS: Record<string, string> = { administrateur: 'P@ssw0rd2026', 'tech.helpdesk': 'Helpdesk2026!' };
+
 export type FsRight = 'none' | 'R' | 'RW';
 export type FsResult<T> = { ok: true; value: T; unc: string } | { ok: false; code: 2 | 3 | 5 | 53 | 67 | 80; message: string };
 
@@ -176,6 +179,25 @@ export class Office {
     public state: OfficeState,
   ) {
     this.ensureFs();
+    this.ensureAdmin();
+  }
+
+  /** Compte « Administrateur » du domaine (accès Bureau à distance aux serveurs et aux postes). */
+  private ensureAdmin(): void {
+    const ad = this.state.ad;
+    ad.groups['Admins du domaine'] ??= { name: 'Admins du domaine', description: 'Administrateurs désignés du domaine' };
+    ad.users['administrateur'] ??= {
+      login: 'administrateur',
+      firstName: 'Administrateur',
+      lastName: '',
+      service: 'Informatique',
+      enabled: true,
+      locked: false,
+      mustChangePassword: false,
+      passwordExpired: false,
+      groups: ['GG_Utilisateurs', 'GG_Admins_Helpdesk', 'Admins du domaine'],
+      passwordResetAt: null,
+    } as OfficeState['ad']['users'][string];
   }
 
   /** Les sauvegardes d'avant l'ajout du serveur de fichiers n'ont pas d'arborescence : on la crée. */
@@ -195,6 +217,7 @@ export class Office {
   load(state: OfficeState): void {
     this.state = state;
     this.ensureFs();
+    this.ensureAdmin();
     this.changed();
   }
 
@@ -213,23 +236,34 @@ export class Office {
    * Bureau à distance (RDP) vers le contrôleur de domaine SRV-01 : vérifie l'accès puis ouvre une session
    * sur le serveur. Renvoie un message d'erreur Windows, ou null.
    */
-  rdpLogon(fromHost: string, target: string, login: string, password: string): { error: string; kind: 'net' | 'cred' | 'deny' } | null {
-    const t = target.trim().toLowerCase().replace(/\.entreprise\.local$/, '');
-    const isDc = ['srv-01', '192.168.99.10', 'srv-fichiers'].includes(t);
-    const ip = isDc ? '192.168.99.10' : this.resolveName(t) ?? (/^\d+\.\d+\.\d+\.\d+$/.test(t) ? t : null);
-    const reach = ip ? this.net.ping(fromHost, ip).result === 'ok' && !this.pc(fromHost)?.released : false;
-    if (!isDc || !reach)
+  rdpLogon(fromHost: string, target: string, login: string, password: string): { error: string; kind: 'net' | 'cred' | 'deny' } | { host: string } {
+    const t = target.trim().toLowerCase().replace(/\.entreprise\.local$/, '').replace(/:3389$/, '');
+    // la cible : le contrôleur de domaine ou un poste du parc, par nom ou par adresse IP
+    let dest: string | null = null;
+    if (['srv-01', '192.168.99.10', 'srv-fichiers'].includes(t)) dest = 'SRV-01';
+    else
+      for (const h of Object.keys(this.state.pcs)) {
+        if (h === 'SRV-01' || h === fromHost) continue;
+        const ip = this.net.hostIp(h).ip;
+        if (h.toLowerCase() === t || (ip && ip === t && !this.state.pcs[h].released)) dest = h;
+      }
+    const destIp = dest === 'SRV-01' ? '192.168.99.10' : dest ? this.net.hostIp(dest).ip : null;
+    const reach = !!destIp && !this.pc(fromHost)?.released && this.net.ping(fromHost, destIp).result === 'ok' && (this.pc(dest!)?.rebootUntil ?? null) === null;
+    if (!dest || !reach)
       return {
         kind: 'net',
         error: 'Le Bureau à distance ne peut pas se connecter à l’ordinateur distant pour l’une des raisons suivantes :\n\n1) L’accès à distance au serveur n’est pas activé\n2) L’ordinateur distant est hors tension\n3) L’ordinateur distant n’est pas disponible sur le réseau\n\nVérifiez que l’ordinateur distant est sous tension et connecté au réseau, et que l’accès à distance est activé.',
       };
+    if (!login && !password) return { host: dest };
     const name = login.trim().toLowerCase().replace(/^(entreprise|srv-01|\.)\\/, '').replace(/@entreprise\.(local|fr)$/, '');
     const u = this.user(name);
-    if (!u || !password) return { kind: 'cred', error: 'Vos informations d’identification n’ont pas fonctionné.\n\nLes informations d’identification utilisées pour se connecter à SRV-01 n’ont pas fonctionné. Entrez de nouvelles informations d’identification.' };
+    const okPw = u && (RDP_PASSWORDS[u.login] ? password === RDP_PASSWORDS[u.login] : false);
+    if (!u || !okPw) return { kind: 'cred', error: 'Vos informations d’identification n’ont pas fonctionné.\n\nLes informations d’identification utilisées pour se connecter à ' + (dest === 'SRV-01' ? 'SRV-01' : dest) + ' n’ont pas fonctionné. Entrez de nouvelles informations d’identification.' };
     if (u.locked) return { kind: 'cred', error: 'Le compte référencé est actuellement verrouillé et vous ne pourrez peut-être pas vous y connecter.' };
     if (!u.enabled) return { kind: 'cred', error: 'Votre compte a été désactivé. Contactez votre administrateur système.' };
     if (!u.groups.includes('GG_Admins_Helpdesk'))
       return { kind: 'deny', error: 'Pour vous connecter à cet ordinateur distant, vous devez disposer du droit Autoriser l’ouverture de session par les services Bureau à distance.\n\nPar défaut, les membres du groupe Administrateurs disposent de ce droit. Si le groupe auquel vous appartenez ne dispose pas de ce droit, ou si celui-ci a été supprimé, il doit vous être accordé manuellement.' };
+    if (dest !== 'SRV-01') return { host: dest };
     const pcs = this.state.pcs;
     pcs['SRV-01'] ??= {
       host: 'SRV-01',
@@ -253,7 +287,7 @@ export class Office {
     srv.sessionGroups = [...u.groups];
     srv.drives = gpoDrives(this.state.ad, srv.sessionGroups, u.login);
     this.changed();
-    return null;
+    return { host: 'SRV-01' };
   }
 
   hostOf(login: string): string | undefined {

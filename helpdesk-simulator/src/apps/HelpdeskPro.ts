@@ -623,9 +623,14 @@ SW-01 : .99.2   SW-02 : .99.3</pre></div></div></details>
       main.innerHTML = `${header('Annuaire › Active Directory')}<div class="glpi-pad"><div class="glpi-card">
         <h3>🖥️ L’annuaire se gère sur le contrôleur de domaine SRV-01</h3>
         <p>Pour des raisons de sécurité, la console <b>Utilisateurs et ordinateurs Active Directory</b> n’est pas installée sur les postes : connectez-vous au serveur en <b>Bureau à distance (RDP)</b>.</p>
+        <h4>🔑 Fiche d’accès (labo)</h4>
+        <table class="gtable"><thead><tr><th>Machine</th><th>Adresse IP</th><th>Identifiant</th><th>Mot de passe</th></tr></thead><tbody>
+        <tr><td><b>SRV-01</b> — contrôleur de domaine (Windows Server 2022)</td><td><code>192.168.99.10</code></td><td><code>ENTREPRISE\\administrateur</code></td><td><code>P@ssw0rd2026</code></td></tr>
+        <tr><td>SRV-01 ou un poste</td><td>—</td><td><code>ENTREPRISE\\tech.helpdesk</code></td><td><code>Helpdesk2026!</code></td></tr>
+        <tr><td>Postes des utilisateurs (prise en main)</td><td>leur IP (ipconfig, onglet Parc)</td><td>idem</td><td>idem</td></tr></tbody></table>
         <ol><li>Ouvrez <b>Connexion Bureau à distance</b> (icône du bureau, barre des tâches, ou Démarrer › tapez <code>mstsc</code>).</li>
-        <li>Ordinateur : <code>SRV-01</code> → <b>Connexion</b>.</li>
-        <li>Identifiants : <code>ENTREPRISE\\tech.helpdesk</code> + votre mot de passe, acceptez le certificat.</li>
+        <li>Ordinateur : l’adresse IP, ex. <code>192.168.99.10</code> → <b>Connexion</b>.</li>
+        <li>Identifiant + mot de passe de la fiche, acceptez le certificat.</li>
         <li>Sur le serveur : Gestionnaire de serveur › <b>Outils</b> › Utilisateurs et ordinateurs Active Directory (ou icône du bureau).</li></ol>
         <p class="muted">Seuls les membres de GG_Admins_Helpdesk ont le droit d’ouvrir une session à distance sur le serveur.</p>
         <button class="gbtn primary" data-rdp="1">🖥️ Ouvrir la Connexion Bureau à distance</button></div></div>`;

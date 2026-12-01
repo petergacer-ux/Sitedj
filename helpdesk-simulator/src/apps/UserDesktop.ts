@@ -139,9 +139,11 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
   let dsaEl: HTMLElement | null = null;
   const srvMode = !!d.server;
   let rdpStep: 'form' | 'cred' | 'cert' | 'connecting' = 'form';
-  let rdpTarget = 'SRV-01';
+  let rdpTarget = '';
   let rdpUser = '';
   let rdpCertOk = false;
+  /** Machine à laquelle la session Bureau à distance est ouverte. */
+  let rdpHost = 'SRV-01';
   let smPage: 'dash' | 'local' | 'adds' = 'dash';
   let smTools = false;
 
@@ -597,7 +599,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     }
     if (id === 'cmd') return `${APPS.cmd.title}`;
     if (id === 'web' && d.webApp) return `${d.webApp.title} et 2 pages de plus - Profil 1 - Microsoft Edge`;
-    if (id === 'rdp') return `${rdpTarget.toUpperCase()} - Connexion Bureau à distance`;
+    if (id === 'rdp') return `${rdpTarget || rdpHost} - Connexion Bureau à distance`;
     if (id === 'dsa') return 'Utilisateurs et ordinateurs Active Directory';
     return APPS[id].title;
   };
@@ -733,25 +735,26 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     const body = e.querySelector<HTMLElement>('.w10-wb')!;
     if (id === 'rdp') {
       if (!rdpEl) {
+        const onSrv = rdpHost === 'SRV-01';
         rdpEl = buildUserDesktop({
           office: d.office,
           net: d.net,
-          desk: { id: 'SRV', pcName: 'SRV-01', userId: d.office.pc('SRV-01')?.user ?? null },
+          desk: { id: onSrv ? 'SRV' : rdpHost, pcName: rdpHost, userId: d.office.pc(rdpHost)?.user ?? null },
           minutes: d.minutes,
           toast: d.toast,
           onReboot: d.onReboot,
-          server: {
+          server: onSrv ? {
             onLogoff: () => {
               rdpEl = null;
               closeApp('rdp');
               showMsg({ title: 'Connexion Bureau à distance', icon: 'info', text: 'Votre session à distance s’est terminée.', detail: 'Vous vous êtes déconnecté de SRV-01.', buttons: [{ label: 'OK', primary: true }] });
             },
-          },
+          } : undefined,
         });
         rdpEl.classList.add('rdp-inner');
       }
       if (!body.contains(rdpEl)) {
-        body.innerHTML = `<div class="rdp-bar"><span>📌</span><b>${escapeHtml(rdpTarget.toUpperCase())}</b><span class="sig">▂▄▆█</span></div>`;
+        body.innerHTML = `<div class="rdp-bar"><span>📌</span><b>${escapeHtml(rdpTarget || rdpHost)}</b><span class="sig">▂▄▆█</span></div>`;
         body.append(rdpEl);
       }
       return;
@@ -1899,7 +1902,7 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     if (rdpStep === 'cert') {
       return `<div class="dlg-pad"><div class="row">${ico('warnBadge', 32)}<b>L’identité de l’ordinateur distant ne peut pas être vérifiée. Voulez-vous vous connecter malgré tout ?</b></div>
         <p>L’ordinateur distant n’a pas pu être authentifié en raison de problèmes avec son certificat de sécurité. Il peut être dangereux de continuer.</p>
-        <fieldset><legend>Nom du certificat</legend><p>Nom dans le certificat provenant de l’ordinateur distant :<br><b>SRV-01.entreprise.local</b></p></fieldset>
+        <fieldset><legend>Nom du certificat</legend><p>Nom dans le certificat provenant de l’ordinateur distant :<br><b>${escapeHtml(rdpHost)}.entreprise.local</b></p></fieldset>
         <fieldset><legend>Erreurs de certificat</legend><p>${ico('warnBadge', 14)} Le certificat provient d’une autorité de certification non approuvée.</p></fieldset>
         <label class="chk"><input type="checkbox" id="rdp-trust"> Ne pas me redemander pour les connexions à cet ordinateur</label></div>
         <div class="w10-dlg-f"><button class="w10-btn" disabled>Afficher le certificat…</button><button class="w10-btn primary" data-a="rdp-yes">Oui</button><button class="w10-btn" data-a="rdp-cancel">Non</button></div>`;
@@ -1907,9 +1910,9 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
     if (rdpStep === 'connecting') {
       return `${banner}<div class="dlg-pad center">${spinner()}<p>Lancement de la connexion à distance…<br><small>Configuration de la session à distance…</small></p></div><div class="w10-dlg-f"><button class="w10-btn" data-a="rdp-cancel">Annuler</button></div>`;
     }
-    return `${banner}<div class="dlg-pad"><div class="frm"><label>Ordinateur :</label><input id="rdp-host" value="${escapeHtml(rdpTarget)}" spellcheck="false" autocomplete="off" list="rdp-hist"><datalist id="rdp-hist"><option>SRV-01</option><option>SRV-01.entreprise.local</option><option>192.168.99.10</option></datalist>
+    return `${banner}<div class="dlg-pad"><div class="frm"><label>Ordinateur :</label><input id="rdp-host" value="${escapeHtml(rdpTarget)}" placeholder="Exemple : 192.168.99.10" spellcheck="false" autocomplete="off" list="rdp-hist"><datalist id="rdp-hist"><option>192.168.99.10</option><option>SRV-01</option></datalist>
       <label>Nom d’utilisateur :</label><span class="muted">${rdpUser ? escapeHtml(rdpUser) : 'Aucun spécifié'}</span></div>
-      <p class="muted small">Le nom de l’ordinateur est vide. Entrez le nom complet de l’ordinateur distant.</p></div>
+      <p class="muted small">Entrez l’adresse IP (ou le nom) de l’ordinateur distant : serveur SRV-01 (192.168.99.10) ou poste d’un utilisateur (son IP : ipconfig, ou HelpDesk Pro › Parc).</p></div>
       <div class="w10-dlg-f sp"><button class="w10-btn" disabled>▾ Afficher les options</button><span class="sp"></span><button class="w10-btn primary" data-a="rdp-connect">Connexion</button><button class="w10-btn" data-a="rdp-help">Aide</button></div>`;
   };
 
@@ -2687,13 +2690,16 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
           return;
         case 'rdp-connect': {
           rdpTarget = q<HTMLInputElement>('#rdp-host')!.value.trim();
-          if (!rdpTarget) return;
-          const err = d.office.rdpLogon(host, rdpTarget, 'x', 'x');
-          if (err?.kind === 'net') {
+          if (!rdpTarget) {
+            showMsg({ title: 'Connexion Bureau à distance', icon: 'warn', text: 'Le nom de l’ordinateur est vide. Entrez le nom complet ou l’adresse IP de l’ordinateur distant.', buttons: [{ label: 'OK', primary: true }] });
+            return;
+          }
+          const err = d.office.rdpLogon(host, rdpTarget, '', '');
+          if ('error' in err) {
             showMsg({ title: 'Connexion Bureau à distance', icon: 'err', text: err.error, buttons: [{ label: 'OK', primary: true }, { label: 'Aide' }] });
             return;
           }
-          rdpUser ||= `ENTREPRISE\\${pc().user ?? ''}`;
+          rdpUser ||= 'ENTREPRISE\\administrateur';
           rdpStep = 'cred';
           break;
         }
@@ -2704,7 +2710,8 @@ export function buildUserDesktop(d: DesktopDeps): HTMLElement {
           rdpUser = q<HTMLInputElement>('#rdp-user')!.value.trim();
           const pw = q<HTMLInputElement>('#rdp-pw')!.value;
           const err = d.office.rdpLogon(host, rdpTarget, rdpUser, pw);
-          if (err) {
+          if ('host' in err) rdpHost = err.host;
+          else {
             if (err.kind === 'cred') rdpStep = 'cred';
             else rdpStep = 'form';
             showMsg({ title: err.kind === 'deny' ? 'Connexion Bureau à distance' : 'Sécurité Windows', icon: err.kind === 'deny' ? 'warn' : 'err', text: err.error, buttons: [{ label: 'OK', primary: true }] });
