@@ -140,18 +140,24 @@ foreach ($nav in $navigateurs.Keys) {
     $script:rows = New-Object System.Collections.Generic.List[object]
     Nouveau-Html
 
-    $profils = Get-ChildItem -Path $userData -Directory -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile*' }
+    # On scanne TOUS les dossiers contenant un fichier "Bookmarks"
+    # (quel que soit le nom du profil : Default, Profile 1, ou autre).
+    $profils = Get-ChildItem -Path $userData -Directory -ErrorAction SilentlyContinue
     foreach ($prof in $profils) {
         $bm = Join-Path $prof.FullName 'Bookmarks'
         if (-not (Test-Path $bm)) { continue }
-        try { $json = Get-Content -Raw -Encoding UTF8 -Path $bm | ConvertFrom-Json }
-        catch { Write-Host "  Profil $($prof.Name) : lecture impossible"; continue }
+        try {
+            $raw  = [System.IO.File]::ReadAllText($bm, [System.Text.Encoding]::UTF8)
+            $json = $raw | ConvertFrom-Json
+        }
+        catch { Write-Host "  Profil $($prof.Name) : lecture impossible ($_)"; continue }
         $script:curProfil = $prof.Name
+        $avant = $script:rows.Count
         foreach ($racine in $json.roots.PSObject.Properties) {
             $noeud = $racine.Value
             if ($noeud -and $noeud.type -eq 'folder') { Walk-Chrome $noeud '' 4 }
         }
+        Write-Host ("  Profil {0,-12} : {1} favoris" -f $prof.Name, ($script:rows.Count - $avant))
     }
 
     [void]$script:sb.AppendLine('</DL><p>')
