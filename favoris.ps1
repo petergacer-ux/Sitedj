@@ -35,6 +35,15 @@ function Fmt-Date($unix) {
     try { if ($unix -le 0) { return '' }; return ([DateTimeOffset]::FromUnixTimeSeconds([int64]$unix)).LocalDateTime.ToString('yyyy-MM-dd HH:mm') } catch { return '' }
 }
 
+# --- Deduit le nom du navigateur a partir du chemin du fichier Bookmarks ---
+function Nom-Navigateur($bmPath) {
+    $parts = $bmPath -split '\\'
+    $idx = [array]::IndexOf($parts, 'User Data')
+    if ($idx -ge 1) { return $parts[$idx - 1] }         # ...\Google\Chrome\User Data\... -> Chrome
+    if ($parts.Length -ge 2) { return $parts[$parts.Length - 2] }  # cas Opera: ...\Opera Stable\Bookmarks -> Opera Stable
+    return 'navigateur'
+}
+
 # --- Decompression d'un fichier .jsonlz4 de Firefox (format mozLz4) ---
 function Decompress-MozLz4([string]$path) {
     $data = [System.IO.File]::ReadAllBytes($path)
@@ -126,45 +135,53 @@ Write-Host ""
 
 $totalGeneral = 0
 
-# ================= Chrome / Edge =================
-$navigateurs = [ordered]@{
-    'Chrome' = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
-    'Edge'   = Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data'
+# ===== Navigateurs Chromium (Chrome, Edge, Brave, Opera, Vivaldi, Copilot...) =====
+# Auto-detection : on cherche TOUS les fichiers "Bookmarks" sous AppData,
+# quel que soit le navigateur installe, puis on regroupe par navigateur.
+$sources = New-Object System.Collections.Generic.List[object]
+foreach ($root in @($env:LOCALAPPDATA, $env:APPDATA)) {
+    if (-not $root -or -not (Test-Path $root)) { continue }
+    Get-ChildItem -Path $root -Recurse -Depth 5 -Filter 'Bookmarks' -File -ErrorAction SilentlyContinue |
+        ForEach-Object { $sources.Add($_) }
 }
-foreach ($nav in $navigateurs.Keys) {
-    $userData = $navigateurs[$nav]
-    if (-not (Test-Path $userData)) { Write-Host "$nav : non installe, ignore."; continue }
-    Write-Host "=== $nav ==="
+$sources = @($sources | Sort-Object FullName -Unique)
 
+$parNav = [ordered]@{}
+foreach ($f in $sources) {
+    $nav = Nom-Navigateur $f.FullName
+    if (-not $parNav.Contains($nav)) { $parNav[$nav] = New-Object System.Collections.Generic.List[object] }
+    $parNav[$nav].Add($f)
+}
+
+if ($parNav.Count -eq 0) { Write-Host "Aucun navigateur Chromium (Chrome/Edge/...) detecte." }
+
+foreach ($nav in @($parNav.Keys)) {
+    Write-Host "=== $nav ==="
     $script:navCourant = $nav
     $script:rows = New-Object System.Collections.Generic.List[object]
     Nouveau-Html
 
-    # On scanne TOUS les dossiers contenant un fichier "Bookmarks"
-    # (quel que soit le nom du profil : Default, Profile 1, ou autre).
-    $profils = Get-ChildItem -Path $userData -Directory -ErrorAction SilentlyContinue
-    foreach ($prof in $profils) {
-        $bm = Join-Path $prof.FullName 'Bookmarks'
-        if (-not (Test-Path $bm)) { continue }
+    foreach ($f in $parNav[$nav]) {
         try {
-            $raw  = [System.IO.File]::ReadAllText($bm, [System.Text.Encoding]::UTF8)
+            $raw  = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
             $json = $raw | ConvertFrom-Json
         }
-        catch { Write-Host "  Profil $($prof.Name) : lecture impossible ($_)"; continue }
-        $script:curProfil = $prof.Name
+        catch { continue }
+        if (-not $json.roots) { continue }
+        $script:curProfil = Split-Path (Split-Path $f.FullName -Parent) -Leaf
         $avant = $script:rows.Count
         foreach ($racine in $json.roots.PSObject.Properties) {
             $noeud = $racine.Value
             if ($noeud -and $noeud.type -eq 'folder') { Walk-Chrome $noeud '' 4 }
         }
-        Write-Host ("  Profil {0,-12} : {1} favoris" -f $prof.Name, ($script:rows.Count - $avant))
+        Write-Host ("  Profil {0,-16} : {1} favoris" -f $script:curProfil, ($script:rows.Count - $avant))
     }
 
     [void]$script:sb.AppendLine('</DL><p>')
-    $base = $nav.ToLower()
+    $base = ($nav.ToLower() -replace '[^a-z0-9]+', '_').Trim('_')
     Ecrire-Csv     (Join-Path $outDir "favoris_$base.csv")
     Ecrire-Fichier (Join-Path $outDir "favoris_$base.html") $script:sb.ToString()
-    Write-Host ("  {0} favoris -> favoris_{1}.csv  +  favoris_{1}.html" -f $script:rows.Count, $base)
+    Write-Host ("  => {0} favoris au total -> favoris_{1}.csv + favoris_{1}.html" -f $script:rows.Count, $base)
     $totalGeneral += $script:rows.Count
     Write-Host ""
 }
