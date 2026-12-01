@@ -52,6 +52,7 @@ import type { Door } from './world/Door';
 import { HeldItem } from './world/HeldItem';
 import type { Rack3D } from './world/Rack3D';
 import { World, type FocusView, type WorldActions } from './world/World';
+import type { SecretSpot } from './world/SecretClub';
 
 type Mode = 'title' | 'playing' | 'app' | 'dialog' | 'rack' | 'resume' | 'paused' | 'dayend';
 
@@ -400,7 +401,7 @@ export class Game {
     this.powerCutAt = null;
     this.resetPlayer();
     this.world.doors.forEach((d) => {
-      d.setOpen(sandbox);
+      d.setOpen(sandbox && !d.def.secret);
       d.locked = !sandbox && !!d.def.locked;
     });
     this.refreshTicketStats();
@@ -794,6 +795,7 @@ export class Game {
       phone: () => this.usePhone(),
       shelf: () => this.openStock(true),
       coffee: () => this.coffee(),
+      secret: (what) => this.secretClub(what),
       copier: () => this.state.toast('Prêt. Bac 1 : A4 (plein) · Bac 2 : A3 (bas) · Toner noir 64 %', 'info', 'Copieur COPIEUR-ET2'),
       printer: (name) => {
         if (name === 'MINI-SWITCH') {
@@ -958,6 +960,19 @@ export class Game {
     }
     door.setOpen(!door.isOpen);
     sound.play('door');
+  }
+
+  /** Pièce cachée « Le Dénudé » (clin d'œil, sans effet sur la partie). */
+  private secretClub(what: SecretSpot): void {
+    const lines: Record<SecretSpot, [string, 'ok' | 'info']> = {
+      entree: ['Vous avez trouvé « Le Dénudé », le club très privé du local technique. Ici, on ne dénude que les câbles.', 'ok'],
+      spectacle: ['Sur scène ce soir : Cat 6, quatre paires torsadées… et bientôt plus de gaine. Pensez à la pince à dénuder, pas aux dents.', 'info'],
+      bar: ['Carte du bar : café serré, café allongé, café froid. Le barman est en pause depuis 2019.', 'info'],
+      videur: ['« Soirée privée du service informatique. Tenue correcte exigée : badge visible, câble droit, pas de croisé. »', 'info'],
+      public: ['Un vieil écran cathodique et une imprimante à jet d’encre. Ils viennent tous les soirs, et l’imprimante paie en billets… qu’elle imprime.', 'info'],
+    };
+    const [text, kind] = lines[what];
+    this.state.toast(text, kind, 'Le Dénudé');
   }
 
   private coffee(): void {

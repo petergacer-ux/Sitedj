@@ -50,13 +50,25 @@ export interface WallDef {
   from: number;
   to: number;
   gaps?: [number, number][];
+  /** Ouvertures dérobées : percées dans le mur, mais absentes du plan (touche M). */
+  hiddenGaps?: [number, number][];
   /** Mur extérieur avec fenêtres. */
   windows?: boolean;
 }
 
+/** Passage dérobé de la salle serveur (mur nord, sous la climatisation) : voir world/SecretClub.ts. */
+export const SECRET_DOOR = { x: 9.2, width: 0.9 };
+
 export const WALLS: WallDef[] = [
   // Façades
-  { axis: 'x', at: 0, from: 0, to: FLOOR_W, windows: true },
+  {
+    axis: 'x',
+    at: 0,
+    from: 0,
+    to: FLOOR_W,
+    windows: true,
+    hiddenGaps: [[SECRET_DOOR.x - SECRET_DOOR.width / 2, SECRET_DOOR.x + SECRET_DOOR.width / 2]],
+  },
   { axis: 'x', at: FLOOR_D, from: 0, to: FLOOR_W, windows: true },
   { axis: 'z', at: 0, from: 0, to: FLOOR_D },
   { axis: 'z', at: FLOOR_W, from: 0, to: FLOOR_D },
@@ -108,6 +120,8 @@ export interface DoorDef {
   /** +1 : s'ouvre vers le nord (z décroissant), -1 : vers le sud. */
   openDir: 1 | -1;
   locked?: boolean;
+  /** Porte dérobée : reste fermée même en bac à sable (où toutes les portes sont ouvertes). */
+  secret?: boolean;
   sign: string;
   /** Côté couloir pour le panneau : +1 = panneau au sud du mur. */
   signSide: 1 | -1;
