@@ -177,6 +177,22 @@ onglet **Kali (audit)** (portable branché sur un port libre : `ip a`, `macof`, 
 hors périmètre sont refusées), application **Wireshark** sur les postes, **priorité modifiable** dans les tickets (matrice ITIL),
 bouton **🛑 Arrêt d’urgence** dans la vue de la baie, LED orange quand un switch sature.
 
+### 🏗️ Mode « Construire le parc » (écran d’accueil)
+
+On part d’un étage livré **vide** : prises câblées jusqu’à la baie, mais postes débranchés, rien de brassé, switch
+SW-01 en configuration d’usine. Un guide (à droite) donne pour chaque étape **ce qu’il faut faire**, **comment**
+(gestes, commandes) et **pourquoi** — et valide l’étape en observant l’état réel du jeu :
+
+1. lire le plan d’adressage · 2. brancher le PC (RJ45 à l’arrière → prise murale) · 3. brasser la prise au switch
+(panneau PP-01 → SW-01) · 4. constater le lien et l’adresse APIPA (`ipconfig`) · 5. `hostname SW-01` ·
+6. créer les VLAN · 7. port d’accès dans le VLAN Compta · 8. trunks 802.1Q vers le routeur et SW-02 ·
+9. DHCP via le relais (`ipconfig /renew`) · 10. tests `ping` passerelle puis serveur · 11. raccorder seul un poste
+du Commercial dans l’autre VLAN · 12. routage inter-VLAN (ping entre services) · 13. `write memory` · 14. bonus.
+
+**Le plan d’adressage change à chaque partie** : n° des VLAN (ex. 40/70, 110/20…), réseaux (192.168.x, 10.0.x,
+10.10.x, 172.16.x…) et passerelle en .254 ou en .1. Raccourcis : **G** réduire le guide, **L** afficher le plan,
+**Entrée** valider une étape de lecture.
+
 ### 🪟 Postes utilisateurs : Windows 10 simulé
 
 Chaque PC ressemble au vrai Windows 10 : redémarrage (« Redémarrage » puis logo), écran de verrouillage, connexion
@@ -303,7 +319,7 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**173 tests** Vitest :
+**180 tests** Vitest :
 
 - **chaque scénario** (42), et la variété des tickets (pas de répétition immédiate) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;
@@ -316,6 +332,7 @@ npm test
 - **AD / Windows** : création de compte, stratégie de mot de passe, verrouillage, partages et **jeton de session**,
   `gpupdate`, `net use` (erreurs 5, 53, 85), `ipconfig` (/all, /release, /renew, APIPA, média déconnecté), `ping`
   par nom, `nslookup`, `net user /domain`, `systeminfo`, impression, stock ;
+- **construire le parc** : 6 plans d’adressage tirés au sort, construits en CLI comme le joueur (VLAN, accès, trunks, DHCP, ping inter-VLAN, sauvegarde) ;
 - **serveur de fichiers** : fichier écrit sur un poste lu/modifié sur un autre, droits R/RW, refus, dossiers personnels,
   ACL à effet immédiat, suppression + restauration, nouveau partage + gpupdate, réseau coupé (53), commandes `cmd` ;
 - **tickets** : SLA, satisfaction, clôture, panne générale multi-tickets, escalade ;

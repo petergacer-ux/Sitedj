@@ -30,10 +30,12 @@ export interface SaveData {
   tickets?: TicketState;
   tutorial?: { active: boolean; index: number };
   sandbox?: boolean;
+  /** Mode « Construire le parc » : étape du guide. */
+  build?: { index: number };
   lastEventDay?: number;
 }
 
-export type SaveExtras = Pick<SaveData, 'office' | 'tickets' | 'tutorial' | 'sandbox' | 'lastEventDay'>;
+export type SaveExtras = Pick<SaveData, 'office' | 'tickets' | 'tutorial' | 'sandbox' | 'build' | 'lastEventDay'>;
 
 export function hasSave(): boolean {
   try {

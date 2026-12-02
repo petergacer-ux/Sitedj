@@ -15,18 +15,18 @@ import { DESKS, MY_DESK } from '../data/map';
 import { macFor } from './ip';
 import { clone, defaultPort } from './Network';
 import type { HostState, NetworkState, SwitchConfig, SwitchState } from './types';
+import { currentPlan, setPlan, DEFAULT_PLAN, type AddressPlan } from './plan';
 
-export const VLANS: Record<number, string> = {
-  1: 'default',
-  10: 'UTILISATEURS',
-  20: 'COMPTA',
-  30: 'IMPRIMANTES',
-  99: 'ADMINISTRATION',
-};
+/** VLAN du plan courant. */
+export function planVlans(p: AddressPlan = currentPlan()): Record<number, string> {
+  return { 1: 'default', [p.userVlan]: 'UTILISATEURS', [p.comptaVlan]: 'COMPTA', 30: 'IMPRIMANTES', 99: 'ADMINISTRATION' };
+}
+export const VLANS: Record<number, string> = planVlans(DEFAULT_PLAN);
 
 /** VLAN attendue selon le service du bureau. */
 export function vlanForRoom(room: string): number {
-  return room === 'compta' ? 20 : 10;
+  const p = currentPlan();
+  return room === 'compta' ? p.comptaVlan : p.userVlan;
 }
 
 function switchConfig(hostname: string, mgmtIp: string): SwitchConfig {
@@ -36,7 +36,7 @@ function switchConfig(hostname: string, mgmtIp: string): SwitchConfig {
   ports['Gi0/2'] = defaultPort();
   return {
     hostname,
-    vlans: { ...VLANS },
+    vlans: planVlans(),
     ports,
     mgmt: { vlan: 99, ip: mgmtIp, mask: '255.255.255.0', gateway: '192.168.99.254' },
   };
@@ -58,7 +58,19 @@ function pc(id: string, kind: HostState['kind'] = 'pc', ip?: Partial<HostState['
   };
 }
 
-export function createInitialNetwork(): NetworkState {
+export interface NetworkOptions {
+  /** Plan d'adressage (par défaut : plan fixe de l'entreprise). */
+  plan?: AddressPlan;
+  /** Mode « Construire le parc » : SW-01 vierge, rien de brassé, postes débranchés. */
+  blank?: boolean;
+}
+
+export function createInitialNetwork(opts: NetworkOptions = {}): NetworkState {
+  const plan = opts.plan ?? DEFAULT_PLAN;
+  setPlan(plan);
+  const netOf = (v: number) => (v === plan.userVlan ? plan.userNet : v === plan.comptaVlan ? plan.comptaNet : `192.168.${v}`);
+  const gwOf = (v: number) => `${netOf(v)}.${v === plan.userVlan || v === plan.comptaVlan ? plan.gw : 254}`;
+  const vlanIds = [plan.userVlan, plan.comptaVlan, 30, 99];
   // ---- SW-01 : postes utilisateurs
   const sw1 = switchConfig('SW-01', '192.168.99.2');
   DESKS.forEach((d, i) => {
@@ -68,8 +80,8 @@ export function createInitialNetwork(): NetworkState {
     p.description = `Bureau ${d.id}`;
   });
   // Ports de réserve prêts à l'emploi
-  for (let i = 12; i <= 16; i++) Object.assign(sw1.ports[`Fa0/${i}`], { accessVlan: 10, description: 'Reserve UTILISATEURS' });
-  for (let i = 17; i <= 20; i++) Object.assign(sw1.ports[`Fa0/${i}`], { accessVlan: 20, description: 'Reserve COMPTA' });
+  for (let i = 12; i <= 16; i++) Object.assign(sw1.ports[`Fa0/${i}`], { accessVlan: plan.userVlan, description: 'Reserve UTILISATEURS' });
+  for (let i = 17; i <= 20; i++) Object.assign(sw1.ports[`Fa0/${i}`], { accessVlan: plan.comptaVlan, description: 'Reserve COMPTA' });
   for (let i = 21; i <= 24; i++) Object.assign(sw1.ports[`Fa0/${i}`], { shutdown: true, description: 'Non utilise' });
   Object.assign(sw1.ports['Gi0/1'], { mode: 'trunk', description: 'Uplink RT-FW-01' });
   Object.assign(sw1.ports['Gi0/2'], { mode: 'trunk', description: 'Trunk SW-02' });
@@ -99,16 +111,24 @@ export function createInitialNetwork(): NetworkState {
   horizontal['HD-01:jack'] = 'PP-01:13';
   horizontal['P-01:jack'] = 'PP-01:14';
 
+  // Mode construction : SW-01 sort du carton (configuration d'usine)
+  const sw1Final = opts.blank ? switchConfig('Switch', '192.168.99.2') : sw1;
+  if (opts.blank) {
+    sw1Final.vlans = { 1: 'default' };
+    sw1Final.mgmt = null;
+  }
+
   const state: NetworkState = {
     version: 0,
-    switches: { 'SW-01': makeSwitch('SW-01', sw1), 'SW-02': makeSwitch('SW-02', sw2) },
+    plan,
+    switches: { 'SW-01': makeSwitch('SW-01', sw1Final), 'SW-02': makeSwitch('SW-02', sw2) },
     routers: {
       'RT-FW-01': {
         id: 'RT-FW-01',
-        subifs: [10, 20, 30, 99].map((v) => ({
+        subifs: vlanIds.map((v) => ({
           parent: 'Gi0/0',
           vlan: v,
-          ip: `192.168.${v}.254`,
+          ip: gwOf(v),
           mask: '255.255.255.0',
           helper: v === 99 ? null : '192.168.99.10',
         })),
@@ -119,13 +139,13 @@ export function createInitialNetwork(): NetworkState {
     cables: [],
     dhcp: {
       server: 'SRV-01',
-      scopes: [10, 20, 30, 99].map((v) => ({
+      scopes: vlanIds.map((v) => ({
         vlan: v,
-        network: `192.168.${v}.0`,
+        network: `${netOf(v)}.0`,
         mask: '255.255.255.0',
         start: v === 99 ? 100 : 20,
         end: v === 99 ? 150 : 200,
-        gateway: `192.168.${v}.254`,
+        gateway: gwOf(v),
         dns: '192.168.99.10',
       })),
       leases: {},
@@ -137,12 +157,16 @@ export function createInitialNetwork(): NetworkState {
     state.cables.push({ id: `C${state.nextCableId++}`, kind, a, b, color, length, fault: 'none' });
 
   // Câbles des postes (PC → prise)
-  for (const d of DESKS) cable(`${d.pcName}:eth0`, `${d.id}:jack`, 'drop', 'bleu', 3);
+  for (const d of DESKS) {
+    cable(`${d.pcName}:eth0`, `${d.id}:jack`, 'drop', 'bleu', 3);
+    // Mode construction : le câble est posé sur le bureau mais pas branché dans la prise
+    if (opts.blank) state.cables[state.cables.length - 1].b = null;
+  }
   cable(`${MY_DESK.pcName}:eth0`, 'HD-01:jack', 'drop', 'bleu', 3);
   cable('IMP-COMPTA:eth0', 'P-01:jack', 'drop', 'gris', 2);
   // Brassage dans la baie
   DESKS.forEach((d, i) => {
-    if (i < 11) cable(`PP-01:${i + 1}`, `SW-01:Fa0/${i + 1}`, 'patch', vlanForRoom(d.room) === 20 ? 'vert' : 'bleu', 0.5);
+    if (i < 11 && !opts.blank) cable(`PP-01:${i + 1}`, `SW-01:Fa0/${i + 1}`, 'patch', vlanForRoom(d.room) === 20 ? 'vert' : 'bleu', 0.5);
   });
   cable('PP-01:13', 'SW-02:Fa0/1', 'patch', 'rouge', 0.5);
   cable('PP-01:14', 'SW-02:Fa0/2', 'patch', 'jaune', 0.5);

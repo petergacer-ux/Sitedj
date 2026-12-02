@@ -6,7 +6,7 @@ import type { Quality, Settings } from '../state/settings';
 import { el, escapeHtml } from './dom';
 
 export interface MenuCallbacks {
-  onStart(kind: 'new' | 'continue' | 'sandbox'): void;
+  onStart(kind: 'new' | 'continue' | 'sandbox' | 'build'): void;
   onResume(): void;
   onSave(): void;
   onLoad(): void;
@@ -35,6 +35,7 @@ export class Menus {
         <div class="menu-buttons">
           <button class="btn primary" data-act="new">Nouvelle partie</button>
           <button class="btn" data-act="continue">Continuer la partie sauvegardée</button>
+          <button class="btn" data-act="build">🏗️ Construire le parc (guidé)</button>
           <button class="btn" data-act="sandbox">🧪 Bac à sable (sans chrono)</button>
           <button class="btn" data-act="options">Options</button>
         </div>
@@ -60,6 +61,7 @@ export class Menus {
       </div>`;
     this.start.querySelector('[data-act="new"]')!.addEventListener('click', () => cb.onStart('new'));
     this.start.querySelector('[data-act="sandbox"]')!.addEventListener('click', () => cb.onStart('sandbox'));
+    this.start.querySelector('[data-act="build"]')!.addEventListener('click', () => cb.onStart('build'));
     const cont = this.start.querySelector<HTMLButtonElement>('[data-act="continue"]')!;
     cont.addEventListener('click', () => cb.onStart('continue'));
     this.start.querySelector('[data-act="options"]')!.addEventListener('click', () => this.showOptions('start'));

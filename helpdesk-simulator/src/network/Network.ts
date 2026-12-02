@@ -8,6 +8,7 @@
  *   du graphe sont les domaines de diffusion.
  * - Couche 3 : DHCP (direct ou via le relais du routeur), APIPA, ping avec passerelle et routage inter-VLAN.
  */
+import { setPlan } from './plan';
 import { apipaFor, intToIp, ipToInt, macFor, sameSubnet } from './ip';
 import type {
   Cable,
@@ -79,6 +80,7 @@ export class Network {
 
   constructor(state: NetworkState) {
     this.state = state;
+    setPlan(state.plan);
   }
 
   onChange(fn: () => void): () => void {
@@ -235,6 +237,7 @@ export class Network {
 
   load(state: NetworkState): void {
     this.state = state;
+    setPlan(state.plan);
     this.changed();
   }
 

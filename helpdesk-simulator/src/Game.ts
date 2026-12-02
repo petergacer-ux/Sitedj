@@ -27,6 +27,8 @@ import { FirstPersonController } from './engine/FirstPersonController';
 import { InteractionSystem } from './engine/InteractionSystem';
 import { Renderer } from './engine/Renderer';
 import { Tutorial } from './game/Tutorial';
+import { BuildGuide } from './game/BuildMode';
+import { randomPlan } from './network/plan';
 import { getMission } from './data/missions';
 import type { MissionCtx, MissionProgress } from './missions/types';
 import { Network } from './network/Network';
@@ -91,6 +93,8 @@ export class Game {
   private hotbar: Hotbar;
   private held: HeldItem;
   private tutorial: Tutorial;
+  private build: BuildGuide;
+  private buildTick = 0;
   private faceEditor!: FaceEditor;
   private fps: HTMLElement;
 
@@ -140,6 +144,13 @@ export class Game {
     this.app = new AppWindow(uiLayer);
     this.hotbar = new Hotbar(uiLayer, () => this.held.set(this.hotbar.current));
     this.tutorial = new Tutorial(uiLayer, () => this.onTutorialDone());
+    this.build = new BuildGuide(
+      uiLayer,
+      () => this.net,
+      () => this.office,
+      (t, k, title) => this.state.toast(t, k, title),
+      () => this.state.toast('Mode construction : le guide est fermé. Le bac à sable reste actif (HelpDesk Pro › Créer une panne).', 'info', '🏗️ Construire le parc'),
+    );
     this.rackHover = el('div', { class: 'rack-tooltip hidden' });
     this.fps = el('div', { class: 'fps hidden' });
     uiLayer.append(this.rackHover, this.fps);
@@ -299,6 +310,7 @@ export class Game {
       return;
     }
     if (e.repeat || this.mode !== 'playing') return;
+    if (this.build.active && this.build.key(key)) return;
     if (/^[1-9]$/.test(e.key)) {
       this.hotbar.select(Number(e.key) - 1);
       return;
@@ -375,22 +387,28 @@ export class Game {
     }
   }
 
-  private start(kind: 'new' | 'continue' | 'sandbox'): void {
+  private start(kind: 'new' | 'continue' | 'sandbox' | 'build'): void {
     sound.unlock();
     if (kind === 'continue') this.load(true);
-    else this.newGame(kind === 'sandbox');
+    else this.newGame(kind === 'sandbox' || kind === 'build', kind === 'build');
     this.requestLock();
   }
 
-  private newGame(sandbox: boolean): void {
+  private newGame(sandbox: boolean, build = false): void {
+    this.build.finish();
     this.state.clock.restore(1, DAY_START);
     this.state.xp = sandbox ? LEVELS[3].xp : 0;
     this.state.energy = 100;
     this.state.satisfaction = 80;
     this.state.sandbox = sandbox;
     this.state.day = GameState.emptyDay();
-    this.net.load(createInitialNetwork());
+    const plan = build ? randomPlan() : undefined;
+    this.net.load(createInitialNetwork({ plan, blank: build }));
     this.office.load(createInitialOffice());
+    if (build) {
+      this.office.state.stock.patch = 30;
+      this.office.state.stock.rj45 = Math.max(this.office.state.stock.rj45, 12);
+    }
     this.tickets.load({ tickets: [], nextId: 1001, nextSpawnAt: 0, history: [] });
     resetCliSessions();
     this.pendingCall = null;
@@ -405,7 +423,13 @@ export class Game {
     });
     this.refreshTicketStats();
     this.hud.update(this.state);
-    if (sandbox) {
+    if (build) {
+      this.tutorial.finish();
+      this.world.setBossBubble(false);
+      this.world.syncNetwork();
+      this.build.start(plan!);
+      setTimeout(() => this.state.toast('Nouveau chantier : un plan d’adressage a été tiré au sort. Suivez le guide à droite.', 'info', '🏗️ Construire le parc'), 500);
+    } else if (sandbox) {
       this.tutorial.finish();
       this.world.setBossBubble(false);
       setTimeout(() => this.state.toast('Bac à sable : pas de chrono ni de tickets automatiques. Déclenchez les pannes de votre choix dans HelpDesk Pro → « Créer une panne ».', 'info', 'Bac à sable'), 500);
@@ -1347,6 +1371,7 @@ export class Game {
         tickets: this.tickets.state,
         tutorial: { active: this.tutorial.active, index: this.tutorial.index },
         sandbox: this.state.sandbox,
+        build: this.build.active ? { index: this.build.index } : undefined,
         lastEventDay: this.lastEventDay,
       },
     );
@@ -1379,6 +1404,8 @@ export class Game {
       if (open) d.locked = false;
     }
     this.tutorial.finish();
+    this.build.finish();
+    if (data.build && this.net.state.plan) this.build.start(this.net.state.plan, data.build.index);
     if (data.tutorial?.active && !this.state.sandbox) {
       const t = this.tickets.state.tickets.find((x) => x.scenario === 'cable-debranche');
       if (t) this.startTutorial(t.id, data.tutorial.index);
@@ -1439,6 +1466,10 @@ export class Game {
     this.world.update(dt);
     this.held.update(dt, moving, this.mode === 'playing');
     this.tutorial.update();
+    if (this.build.active && (this.buildTick += dt) > 0.4) {
+      this.buildTick = 0;
+      this.build.update();
+    }
 
     const canInteract = this.mode === 'playing' && !this.map.isOpen && !this.controller.focused;
     const hovered = this.interactions.update(this.renderer.camera, canInteract);

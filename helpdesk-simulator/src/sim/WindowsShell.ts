@@ -97,6 +97,7 @@ export class WindowsShell {
     const flags = args.map((a) => a.toLowerCase());
     switch (cmd) {
       case 'ipconfig':
+        this.office.state.flags[`ipconfig:${this.host}`] = Date.now();
         return { out: this.ipconfig(flags) };
       case 'ping':
         return { out: this.ping(args) };
@@ -285,6 +286,8 @@ export class WindowsShell {
     if (!r.ip) return `La requête Ping n’a pas pu trouver l’hôte ${target}. Vérifiez le nom et essayez à nouveau.`;
     const head = `\nEnvoi d’une requête 'Ping'  ${target !== r.ip ? `${target} [${r.ip}] ` : `${r.ip} `}avec 32 octets de données :`;
     const res = pc.released ? { result: 'general' as const } : this.office.net.ping(this.host, r.ip);
+    // mémorisé pour le mode « Construire le parc » (le joueur a bien fait le test)
+    if (res.result === 'ok') this.office.state.flags[`ping:${this.host}:${r.ip}`] = Date.now();
     const lines = [head];
     let received = 0;
     for (let i = 0; i < count; i++) {

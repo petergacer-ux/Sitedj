@@ -125,6 +125,8 @@ export interface DhcpScope {
 
 export interface NetworkState {
   version: number;
+  /** Plan d'adressage (VLAN et réseaux) de la partie. */
+  plan?: import('./plan').AddressPlan;
   switches: Record<string, SwitchState>;
   routers: Record<string, RouterState>;
   hosts: Record<string, HostState>;

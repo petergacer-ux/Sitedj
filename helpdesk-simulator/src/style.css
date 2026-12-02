@@ -605,3 +605,40 @@ body.touch .tuto { top: 120px; bottom: auto; width: 280px; font-size: 12px; }
 .fs-shares tr[data-share] { cursor: pointer; }
 .fs-shares tr[data-share]:hover { background: #f0f5fd; }
 .addr input { background: #fff; color: #111; }
+
+/* ---------- Mode « Construire le parc » ---------- */
+.build { position: fixed; right: 10px; top: 70px; width: min(380px, calc(100vw - 20px)); max-height: calc(100vh - 90px); overflow-y: auto; background: rgba(14, 30, 52, .96); border: 1px solid #f0a33a; border-radius: 10px; padding: 10px 14px 12px; z-index: 40; color: #eef4fb; font-size: 13px; line-height: 1.5; box-shadow: 0 10px 30px rgba(0,0,0,.45); scrollbar-width: thin; }
+.build.collapsed { width: auto; max-width: min(420px, calc(100vw - 20px)); padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; }
+.b-pill { background: rgba(14, 30, 52, .95); color: #ffd28a; border: 1px solid #f0a33a; border-radius: 18px; padding: 6px 14px; font: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.b-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; color: #ffd28a; gap: 8px; }
+.b-tools { display: flex; gap: 4px; }
+.b-tools button { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.b-tools button.on { background: #f0a33a; color: #1a1a1a; }
+.b-progress { display: flex; gap: 3px; margin: 8px 0 10px; }
+.b-progress i { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.15); }
+.b-progress i.done { background: #4caf50; } .b-progress i.cur { background: #f0a33a; }
+.b-title { font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 6px; }
+.b-todo { margin-bottom: 8px; }
+.b-how { background: rgba(58, 139, 253, .15); border-left: 3px solid #3a8bfd; padding: 6px 8px; border-radius: 4px; margin-bottom: 8px; font-size: 12.5px; }
+.build code { background: rgba(0,0,0,.35); color: #9ef0b1; padding: 1px 5px; border-radius: 4px; font-family: Consolas, 'Courier New', monospace; font-size: 12px; white-space: nowrap; }
+.b-checks { list-style: none; padding: 0; margin: 0 0 8px; }
+.b-checks li { padding: 2px 0; color: #c9d6e6; }
+.b-checks li.ok { color: #8be59b; }
+.b-whyb { background: none; border: 0; color: #ffd28a; font: inherit; font-weight: 700; padding: 4px 0; cursor: pointer; }
+.b-why { background: rgba(255, 210, 138, .08); border: 1px solid rgba(255, 210, 138, .25); border-radius: 6px; padding: 8px 10px; font-size: 12.5px; color: #e9eef5; }
+.b-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; }
+.b-ack { display: block; margin: 4px 0 10px; background: #f0a33a; color: #1a1a1a; border: 0; border-radius: 6px; padding: 7px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+.b-quit { background: none; border: 0; color: #8fa3bb; font: inherit; font-size: 12px; cursor: pointer; margin-left: auto; }
+.b-plan { background: #fff; color: #1a2433; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px; }
+.b-plan-h { font-weight: 700; margin-bottom: 4px; }
+.b-plan table { width: 100%; border-collapse: collapse; }
+.b-plan th, .b-plan td { text-align: left; padding: 2px 4px; border-bottom: 1px solid #e3e8ef; }
+.b-plan code { background: #eef3f9; color: #0b4a8b; }
+.b-plan-f { margin-top: 6px; color: #3c4a5c; }
+.b-ack small { font-weight: 400; opacity: .7; }
+.b-keys { color: #8fa3bb; }
+@media (max-height: 820px) { .build { top: 60px; max-height: calc(100vh - 70px); font-size: 12.5px; } }
+.b-plan table { table-layout: fixed; font-size: 11.5px; }
+.b-plan th:nth-child(1) { width: 34px; } .b-plan th:nth-child(5) { width: 70px; }
+.b-plan code { white-space: normal; word-break: break-all; font-size: 11px; padding: 0 2px; }
+.b-plan td { vertical-align: top; }
