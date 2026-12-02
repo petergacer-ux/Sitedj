@@ -43,6 +43,7 @@ export class BuildGuide {
   private acked = new Set<number>();
   private collapsed = false;
   private showPlan = false;
+  private showCfg = false;
   private showWhy = true;
   private lastSig = '';
   private plan!: AddressPlan;
@@ -63,6 +64,7 @@ export class BuildGuide {
       const a = b.dataset.b;
       if (a === 'collapse') this.collapsed = !this.collapsed;
       else if (a === 'plan') this.showPlan = !this.showPlan;
+      else if (a === 'cfg') this.showCfg = !this.showCfg;
       else if (a === 'why') this.showWhy = !this.showWhy;
       else if (a === 'ack') this.acked.add(this.index);
       else if (a === 'quit') return this.finish();
@@ -273,6 +275,9 @@ export class BuildGuide {
     else if (k === 'l') {
       this.showPlan = !this.showPlan;
       this.collapsed = false;
+    } else if (k === 'k') {
+      this.showCfg = !this.showCfg;
+      this.collapsed = false;
     } else if (k === 'enter' && this.steps[this.index]?.ack) this.acked.add(this.index);
     else return false;
     this.lastSig = '';
@@ -301,7 +306,7 @@ export class BuildGuide {
       if (this.index >= this.steps.length) return this.finish();
       s = this.steps[this.index];
     }
-    const sig = `${this.index}|${s.checks.map((c) => (c.ok() ? 1 : 0)).join('')}|${this.collapsed}|${this.showPlan}|${this.showWhy}|${s.todo}`;
+    const sig = `${this.index}|${s.checks.map((c) => (c.ok() ? 1 : 0)).join('')}|${this.collapsed}|${this.showPlan}|${this.showCfg}|${this.showWhy}|${s.todo}`;
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
     this.render(s);
@@ -319,6 +324,59 @@ export class BuildGuide {
       <div class="b-plan-f">DHCP et DNS : <b>SRV-01 192.168.99.10</b> · Masque : <b>255.255.255.0</b> · Routeur : <b>RT-FW-01</b> (déjà configuré, relié à SW-01 Gi0/1) · SW-02 : relié à SW-01 Gi0/2</div></div>`;
   }
 
+  /** Configuration complète de SW-01 à taper, commentée ligne par ligne (selon le plan et les ports brassés). */
+  private cfgHtml(): string {
+    const p = this.plan;
+    const pa = this.patchedPort(A.pp) ?? 'Fa0/1';
+    const pb = this.patchedPort(B.pp) ?? 'Fa0/5';
+    const run = this.sw.running;
+    const v = [p.userVlan, p.comptaVlan].sort((x, y) => x - y);
+    type L = [string, string, (() => boolean)?];
+    const lines: L[] = [
+      ['enable', 'Passe en mode privilégié (invite #) : nécessaire pour configurer et sauvegarder.'],
+      ['configure terminal', 'Entre en mode configuration globale (invite (config)#).'],
+      ['hostname SW-01', 'Nomme le switch comme dans la documentation.', () => run.hostname === 'SW-01'],
+      ['!', ''],
+      [`vlan ${p.comptaVlan}`, 'Crée le VLAN de la Compta (on entre dans (config-vlan)#).', () => run.vlans[p.comptaVlan] !== undefined],
+      [' name COMPTA', 'Donne un nom lisible au VLAN (visible dans show vlan brief).'],
+      [`vlan ${p.userVlan}`, 'Crée le VLAN des utilisateurs (Commercial, Direction…).', () => run.vlans[p.userVlan] !== undefined],
+      [' name UTILISATEURS', ''],
+      ['vlan 99', 'VLAN d’administration : le serveur SRV-01 y est, son trafic traverse SW-01.', () => run.vlans[99] !== undefined],
+      [' name ADMINISTRATION', ''],
+      [' exit', 'Revient en (config)#.'],
+      ['!', ''],
+      [`interface ${pa}`, `Port où est brassée la prise ${A.desk} (PP-01:1).`],
+      [' description Bureau B-01', 'Documente le port (show interfaces status).'],
+      [' switchport mode access', 'Port d’accès : un poste, un seul VLAN, trames non étiquetées.'],
+      [` switchport access vlan ${p.comptaVlan}`, 'Range le port dans le VLAN Compta.', () => this.accessOk(A.pp, p.comptaVlan)],
+      [' no shutdown', 'Active le port (au cas où il serait désactivé).'],
+      [' exit', ''],
+      [`interface ${pb}`, `Port de la prise ${B.desk} (PP-01:5).`],
+      [' description Bureau B-05', ''],
+      [' switchport mode access', ''],
+      [` switchport access vlan ${p.userVlan}`, 'Range le port dans le VLAN Utilisateurs.', () => this.accessOk(B.pp, p.userVlan)],
+      [' exit', ''],
+      ['!', ''],
+      ['interface GigabitEthernet0/1', 'Lien montant vers le routeur RT-FW-01.'],
+      [' description Uplink RT-FW-01', ''],
+      [' switchport mode trunk', 'Trunk 802.1Q : transporte plusieurs VLAN étiquetés sur un seul câble.', () => this.trunkOk('Gi0/1')],
+      [` switchport trunk allowed vlan ${v[0]},${v[1]},30,99`, 'N’autorise que les VLAN utiles (sécurité).'],
+      [' exit', ''],
+      ['interface GigabitEthernet0/2', 'Lien vers SW-02 (serveur, helpdesk, imprimante).'],
+      [' description Trunk SW-02', ''],
+      [' switchport mode trunk', '', () => this.trunkOk('Gi0/2')],
+      [` switchport trunk allowed vlan ${v[0]},${v[1]},30,99`, ''],
+      [' end', 'Retour au mode privilégié #.'],
+      ['!', ''],
+      ['show vlan brief', 'Vérifie : VLAN créés et ports affectés.'],
+      ['show interfaces trunk', 'Vérifie : Gi0/1 et Gi0/2 en trunk, VLAN autorisés.'],
+      ['copy running-config startup-config', 'Sauvegarde en NVRAM (ou « write memory »).', () => JSON.stringify(this.sw.running) === JSON.stringify(this.sw.startup)],
+    ];
+    return `<div class="b-cfg"><div class="b-plan-h">🔧 Configuration de SW-01 (à taper dans la console de la baie)</div>
+      ${lines.map(([cmd, why, ok]) => (cmd === '!' ? '<div class="b-sep"></div>' : `<div class="b-line"><code>${escapeHtml(cmd)}</code>${ok ? (ok() ? ' <b class="b-ok">✔</b>' : ' <b class="b-ko">○</b>') : ''}${why ? `<small>${escapeHtml(why)}</small>` : ''}</div>`)).join('')}
+      <div class="b-plan-f">Astuces : <b>Tab</b> complète une commande, <b>?</b> liste les possibilités, <b>↑</b> rappelle la commande précédente, les abréviations marchent (<code>conf t</code>, <code>int fa0/1</code>, <code>sw mo acc</code>, <code>wr</code>). Pour plusieurs ports : <code>interface range Fa0/2 - 4</code>.</div></div>`;
+  }
+
   private render(s: BuildStep): void {
     const n = this.steps.length;
     if (this.collapsed) {
@@ -328,9 +386,10 @@ export class BuildGuide {
       return;
     }
     this.root.classList.remove('collapsed');
-    this.root.innerHTML = `<div class="b-head"><span>🏗️ Construire le parc — ${this.index + 1}/${n}</span><span class="b-tools"><button data-b="plan" class="${this.showPlan ? 'on' : ''}">📋 Plan</button><button data-b="collapse" title="Réduire">▾</button></span></div>
+    this.root.innerHTML = `<div class="b-head"><span>🏗️ Construire le parc — ${this.index + 1}/${n}</span><span class="b-tools"><button data-b="plan" class="${this.showPlan ? 'on' : ''}">📋 Plan</button><button data-b="cfg" class="${this.showCfg ? 'on' : ''}">🔧 Config</button><button data-b="collapse" title="Réduire">▾</button></span></div>
       <div class="b-progress">${this.steps.map((_, i) => `<i class="${i < this.index ? 'done' : i === this.index ? 'cur' : ''}"></i>`).join('')}</div>
       ${this.showPlan ? this.planHtml() : ''}
+      ${this.showCfg ? this.cfgHtml() : ''}
       <div class="b-title">${escapeHtml(s.title)}</div>
       <div class="b-todo">${s.todo}</div>
       ${s.ack ? `<button class="b-ack" data-b="ack">${escapeHtml(s.ack)} <small>(Entrée)</small></button>` : ''}
@@ -338,7 +397,7 @@ export class BuildGuide {
       ${s.checks.length ? `<ul class="b-checks">${s.checks.map((c) => `<li class="${c.ok() ? 'ok' : ''}">${c.ok() ? '✅' : '⬜'} ${escapeHtml(c.label)}</li>`).join('')}</ul>` : ''}
       <button class="b-whyb" data-b="why">❓ Pourquoi ? ${this.showWhy ? '▴' : '▾'}</button>
       ${this.showWhy ? `<div class="b-why">${s.why}</div>` : ''}
-      <div class="b-foot"><small class="b-keys">G : réduire · L : plan</small><button class="b-quit" data-b="quit">Quitter le guide</button></div>`;
+      <div class="b-foot"><small class="b-keys">G : réduire · L : plan · K : config</small><button class="b-quit" data-b="quit">Quitter le guide</button></div>`;
     this.root.classList.remove('hidden');
   }
 }

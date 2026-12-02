@@ -642,3 +642,11 @@ body.touch .tuto { top: 120px; bottom: auto; width: 280px; font-size: 12px; }
 .b-plan th:nth-child(1) { width: 34px; } .b-plan th:nth-child(5) { width: 70px; }
 .b-plan code { white-space: normal; word-break: break-all; font-size: 11px; padding: 0 2px; }
 .b-plan td { vertical-align: top; }
+.b-cfg { background: #0b1220; border: 1px solid #2a3b55; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px; }
+.b-cfg .b-plan-h { color: #ffd28a; }
+.b-line { padding: 2px 0; }
+.b-line code { white-space: pre; }
+.b-line small { display: block; color: #9fb2c8; margin-left: 6px; font-size: 11.5px; line-height: 1.35; }
+.b-sep { height: 6px; }
+.b-ok { color: #8be59b; } .b-ko { color: #6d7f95; }
+.b-cfg .b-plan-f { color: #9fb2c8; }
