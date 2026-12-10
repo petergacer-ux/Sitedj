@@ -54,6 +54,7 @@ export class BuildGuide {
     private office: () => Office,
     private toast: (text: string, kind: 'ok' | 'info' | 'warn', title?: string) => void,
     private onFinish: () => void,
+    private onProgress: () => void = () => {},
   ) {
     this.root = el('div', { class: 'build hidden' });
     parent.append(this.root);
@@ -107,6 +108,12 @@ export class BuildGuide {
     const p = port ? this.sw.running.ports[port] : undefined;
     return !!p && p.mode === 'access' && p.accessVlan === vlan && !p.shutdown;
   }
+  /** running-config = startup-config (comparaison indépendante de l'ordre des champs). */
+  private saved(): boolean {
+    const norm = (v: unknown): unknown => (Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, norm((v as Record<string, unknown>)[k])])) : v);
+    return JSON.stringify(norm(this.sw.running)) === JSON.stringify(norm(this.sw.startup));
+  }
+
   private gw(net: string): string {
     return `${net}.${this.plan.gw}`;
   }
@@ -232,9 +239,9 @@ export class BuildGuide {
       {
         title: 'Sauvegarder la configuration',
         todo: `Sur la console de SW-01, enregistre la configuration.`,
-        how: `En mode privilégié (#) : <code>copy running-config startup-config</code> (ou <code>write memory</code>, abrégé <code>wr</code>).`,
-        why: `Tout ce que tu as tapé est dans la <b>running-config</b>, en mémoire vive : à la prochaine coupure de courant, le switch redémarrerait avec la <b>startup-config</b>… vide ! Les postes retomberaient en APIPA (c’est une vraie panne classique, ticket « config perdue après redémarrage »). On sauvegarde <b>à chaque modification validée</b>, et on archive les configurations (sauvegarde de la baie).`,
-        checks: [{ label: 'running-config = startup-config', ok: () => JSON.stringify(this.sw.running) === JSON.stringify(this.sw.startup) }],
+        how: `<code>end</code> (pour revenir à l’invite <b>SW-01#</b>) puis <code>write memory</code> (abrégé <code>wr</code>) → « [OK] ». Vérifie avec <code>show startup-config</code>.`,
+        why: `Tout ce que tu as tapé est dans la <b>running-config</b>, en mémoire vive : à la prochaine coupure de courant, le switch redémarrerait avec la <b>startup-config</b>… vide ! Les postes retomberaient en APIPA (c’est une vraie panne classique, ticket « config perdue après redémarrage »). On sauvegarde <b>à chaque modification validée</b>, et on archive les configurations (sauvegarde de la baie).<br><br>⚠️ Attention à l’invite : <code>write memory</code> se tape en mode <b>#</b>. Si tu es en <b>(config)#</b> ou <b>(config-if)#</b>, tape d’abord <code>end</code> (ou directement <code>do write memory</code>). Avec <code>copy running-config startup-config</code>, le switch demande « Destination filename [startup-config]? » : appuie simplement sur <b>Entrée</b>.<br>💾 La <b>partie</b>, elle, est sauvegardée automatiquement à chaque étape réussie et toutes les 30 secondes.`,
+        checks: [{ label: 'running-config = startup-config', ok: () => this.saved() }],
       },
       {
         title: '🎉 Parc raccordé !',
@@ -300,6 +307,7 @@ export class BuildGuide {
       if (s.recap) this.toast(s.recap, 'ok', `✅ Étape ${this.index + 1} réussie`);
       else if (!s.ack) this.toast(s.title, 'ok', `✅ Étape ${this.index + 1} réussie`);
       this.index++;
+      this.onProgress();
       this.stepStart = Date.now();
       this.showWhy = true;
       this.showPlan = false;
@@ -370,7 +378,7 @@ export class BuildGuide {
       ['!', ''],
       ['show vlan brief', 'Vérifie : VLAN créés et ports affectés.'],
       ['show interfaces trunk', 'Vérifie : Gi0/1 et Gi0/2 en trunk, VLAN autorisés.'],
-      ['copy running-config startup-config', 'Sauvegarde en NVRAM (ou « write memory »).', () => JSON.stringify(this.sw.running) === JSON.stringify(this.sw.startup)],
+      ['copy running-config startup-config', 'Sauvegarde en NVRAM (ou « write memory »).', () => this.saved()],
     ];
     return `<div class="b-cfg"><div class="b-plan-h">🔧 Configuration de SW-01 (à taper dans la console de la baie)</div>
       ${lines.map(([cmd, why, ok]) => (cmd === '!' ? '<div class="b-sep"></div>' : `<div class="b-line"><code>${escapeHtml(cmd)}</code>${ok ? (ok() ? ' <b class="b-ok">✔</b>' : ' <b class="b-ko">○</b>') : ''}${why ? `<small>${escapeHtml(why)}</small>` : ''}</div>`)).join('')}

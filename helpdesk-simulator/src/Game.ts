@@ -95,6 +95,7 @@ export class Game {
   private tutorial: Tutorial;
   private build: BuildGuide;
   private buildTick = 0;
+  private buildSaveAt = 0;
   private faceEditor!: FaceEditor;
   private fps: HTMLElement;
 
@@ -150,6 +151,7 @@ export class Game {
       () => this.office,
       (t, k, title) => this.state.toast(t, k, title),
       () => this.state.toast('Mode construction : le guide est fermé. Le bac à sable reste actif (HelpDesk Pro › Créer une panne).', 'info', '🏗️ Construire le parc'),
+      () => this.save(true),
     );
     this.rackHover = el('div', { class: 'rack-tooltip hidden' });
     this.fps = el('div', { class: 'fps hidden' });
@@ -1469,6 +1471,11 @@ export class Game {
     if (this.build.active && (this.buildTick += dt) > 0.4) {
       this.buildTick = 0;
       this.build.update();
+      // sauvegarde automatique de la partie en mode construction
+      if ((this.buildSaveAt += 0.4) >= 30) {
+        this.buildSaveAt = 0;
+        this.save(true);
+      }
     }
 
     const canInteract = this.mode === 'playing' && !this.map.isOpen && !this.controller.focused;

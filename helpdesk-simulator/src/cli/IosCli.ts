@@ -143,6 +143,12 @@ export class IosCli {
     if (this.pending) {
       const p = this.pending;
       this.pending = null;
+      // Une vraie commande tapée à la place de la réponse (question oubliée) : on annule la question
+      // et on exécute la commande, plutôt que de la prendre pour un nom de fichier.
+      if (/^(wr|write|copy|end|exit|show|sh|conf|configure|do|int|interface|vlan|reload|enable|disable)\b/i.test(line.trim())) {
+        const r = this.exec(line);
+        return `%Question précédente annulée.\n${r}`;
+      }
       return p.handle(line.trim());
     }
     if (this.busy) return '';
@@ -163,7 +169,15 @@ export class IosCli {
         return g.node.run!({ cli: this, args: g.args });
       }
     }
-    return this.errorText(r, prompt, tokens);
+    const err = this.errorText(r, prompt, tokens);
+    // Commande du mode privilégié tapée en mode configuration (erreur classique : « wr » en (config)#)
+    if (this.mode !== 'priv' && this.mode !== 'user' && this.parse(this.trees.priv, tokens).ok) {
+      return `${err}\n% Astuce : cette commande s’utilise en mode privilégié (invite « # »). Tapez « end » puis relancez-la, ou directement « do ${trimmed} ».`;
+    }
+    if (this.mode === 'user' && this.parse(this.trees.priv, tokens).ok) {
+      return `${err}\n% Astuce : vous êtes en mode utilisateur (invite « > »). Tapez d’abord « enable ».`;
+    }
+    return err;
   }
 
   private errorText(r: ParseFail, prompt: string, tokens: Token[]): string {

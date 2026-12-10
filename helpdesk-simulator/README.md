@@ -191,7 +191,7 @@ du Commercial dans l’autre VLAN · 12. routage inter-VLAN (ping entre services
 
 **Le plan d’adressage change à chaque partie** : n° des VLAN (ex. 40/70, 110/20…), réseaux (192.168.x, 10.0.x,
 10.10.x, 172.16.x…) et passerelle en .254 ou en .1. Raccourcis : **G** réduire le guide, **L** afficher le plan, **K** afficher la **configuration complète du switch** (commentée ligne par ligne, avec ✔ pour ce qui est déjà fait),
-**Entrée** valider une étape de lecture.
+**Entrée** valider une étape de lecture. La partie est **sauvegardée automatiquement** (à chaque étape réussie et toutes les 30 s) : « Continuer » reprend le chantier où vous l’avez laissé, avec la configuration du switch.
 
 ### 🪟 Postes utilisateurs : Windows 10 simulé
 
@@ -319,7 +319,7 @@ Clés disponibles : `coffee`, `copier`, `shelf`.
 npm test
 ```
 
-**180 tests** Vitest :
+**183 tests** Vitest :
 
 - **chaque scénario** (42), et la variété des tickets (pas de répétition immédiate) : la panne est injectée, le ticket ne peut pas être résolu sans intervention
   (l’utilisateur le rouvre), puis la solution du technicien est appliquée et reconnue ;
