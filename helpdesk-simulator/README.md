@@ -191,7 +191,7 @@ du Commercial dans l’autre VLAN · 12. routage inter-VLAN (ping entre services
 
 **Le plan d’adressage change à chaque partie** : n° des VLAN (ex. 40/70, 110/20…), réseaux (192.168.x, 10.0.x,
 10.10.x, 172.16.x…) et passerelle en .254 ou en .1. Raccourcis : **G** réduire le guide, **L** afficher le plan, **K** afficher la **configuration complète du switch** (commentée ligne par ligne, avec ✔ pour ce qui est déjà fait),
-**Entrée** valider une étape de lecture. La partie est **sauvegardée automatiquement** (à chaque étape réussie et toutes les 30 s) : « Continuer » reprend le chantier où vous l’avez laissé, avec la configuration du switch.
+**Entrée** valider une étape de lecture. Si vous ne voulez pas tout retaper : **N** (ou « ⏭️ Faire cette étape pour moi ») réalise l’étape avec les vraies commandes, **V** (ou « ⚡ Coller toute cette configuration » dans le panneau Config) colle d’un coup la configuration du switch ; les commandes apparaissent dans la console de la baie. La partie est **sauvegardée automatiquement** (à chaque étape réussie et toutes les 30 s) : « Continuer » reprend le chantier où vous l’avez laissé, avec la configuration du switch.
 
 ### 🪟 Postes utilisateurs : Windows 10 simulé
 

@@ -10,6 +10,8 @@ import { splitRef } from '../network/Network';
 import type { AddressPlan } from '../network/plan';
 import type { Office } from '../sim/Office';
 import { el, escapeHtml } from '../ui/dom';
+import { cliFor } from '../apps/SwitchConsole';
+import { terminalStore } from '../apps/Terminal';
 
 interface Check {
   label: string;
@@ -69,6 +71,8 @@ export class BuildGuide {
       else if (a === 'why') this.showWhy = !this.showWhy;
       else if (a === 'ack') this.acked.add(this.index);
       else if (a === 'quit') return this.finish();
+      else if (a === 'auto') this.autoStep();
+      else if (a === 'paste') this.pasteConfig();
       this.lastSig = '';
       this.update(true);
     });
@@ -285,7 +289,9 @@ export class BuildGuide {
     } else if (k === 'k') {
       this.showCfg = !this.showCfg;
       this.collapsed = false;
-    } else if (k === 'enter' && this.steps[this.index]?.ack) this.acked.add(this.index);
+    } else if (k === 'n') this.autoStep();
+    else if (k === 'v') this.pasteConfig();
+    else if (k === 'enter' && this.steps[this.index]?.ack) this.acked.add(this.index);
     else return false;
     this.lastSig = '';
     this.update(true);
@@ -330,6 +336,110 @@ export class BuildGuide {
       ${row(30, 'IMPRIMANTES', '192.168.30.0/24', '192.168.30.254', 'IMP-COMPTA')}
       ${row(99, 'ADMINISTRATION', '192.168.99.0/24', '192.168.99.254', 'SRV-01, helpdesk')}</table>
       <div class="b-plan-f">DHCP et DNS : <b>SRV-01 192.168.99.10</b> · Masque : <b>255.255.255.0</b> · Routeur : <b>RT-FW-01</b> (déjà configuré, relié à SW-01 Gi0/1) · SW-02 : relié à SW-01 Gi0/2</div></div>`;
+  }
+
+  // ------------------------------------------------------------------ « Faire pour moi »
+  /** Tape des commandes dans la console de SW-01 (elles apparaissent dans la console de la baie). */
+  private type(lines: string[], label: string): void {
+    const cli = cliFor(this.net(), 'SW-01', () => {});
+    const store = terminalStore('ios:SW-01');
+    let log = `\n! ---- ${label} (collé depuis le guide) ----\n`;
+    const all = ['end', 'enable', ...lines];
+    all.forEach((l, i) => {
+      const before = cli.prompt;
+      const out = cli.exec(l);
+      if (i < 2 && before === cli.prompt) return; // « end » / « enable » sans effet : on ne l'affiche pas
+      log += `${before}${l}\n${out ? out + '\n' : ''}`;
+    });
+    store.transcript += log;
+  }
+
+  private ensurePlugged(pc: string, desk: string): void {
+    const c = this.net().cableAt(`${pc}:eth0`);
+    if (c && c.b !== `${desk}:jack`) {
+      if (c.b) this.net().unplug(c.id);
+      this.net().plug(c.id, `${desk}:jack`);
+    }
+  }
+
+  private ensurePatched(pp: string, preferred: string): string {
+    const cur = this.patchedPort(pp);
+    if (cur) return cur;
+    const net = this.net();
+    const used = new Set(net.state.cables.flatMap((c) => [c.a, c.b]).filter(Boolean) as string[]);
+    let port = preferred;
+    for (let i = 1; i <= 24 && used.has(`SW-01:${port}`); i++) port = `Fa0/${i}`;
+    const old = net.cableAt(pp);
+    if (old) net.state.cables = net.state.cables.filter((c) => c !== old);
+    net.state.cables.push({ id: `C${net.state.nextCableId++}`, kind: 'patch', a: pp, b: `SW-01:${port}`, color: pp === A.pp ? 'vert' : 'bleu', length: 0.5, fault: 'none' });
+    const st = this.office().state.stock;
+    if (st.patch > 0) st.patch--;
+    net.changed();
+    return port;
+  }
+
+  private cfgLines(part: 'host' | 'vlans' | 'accessA' | 'accessB' | 'trunks'): string[] {
+    const p = this.plan;
+    const v = [p.userVlan, p.comptaVlan].sort((x, y) => x - y);
+    const allowed = `switchport trunk allowed vlan ${v[0]},${v[1]},30,99`;
+    switch (part) {
+      case 'host':
+        return ['configure terminal', 'hostname SW-01', 'end'];
+      case 'vlans':
+        return ['configure terminal', `vlan ${p.comptaVlan}`, 'name COMPTA', `vlan ${p.userVlan}`, 'name UTILISATEURS', 'vlan 99', 'name ADMINISTRATION', 'end'];
+      case 'accessA':
+        return ['configure terminal', `interface ${this.ensurePatched(A.pp, 'Fa0/1')}`, 'description Bureau B-01', 'switchport mode access', `switchport access vlan ${p.comptaVlan}`, 'no shutdown', 'end'];
+      case 'accessB':
+        return ['configure terminal', `interface ${this.ensurePatched(B.pp, 'Fa0/5')}`, 'description Bureau B-05', 'switchport mode access', `switchport access vlan ${p.userVlan}`, 'no shutdown', 'end'];
+      case 'trunks':
+        return ['configure terminal', 'interface Gi0/1', 'description Uplink RT-FW-01', 'switchport mode trunk', allowed, 'interface Gi0/2', 'description Trunk SW-02', 'switchport mode trunk', allowed, 'end'];
+    }
+  }
+
+  /** Colle d'un coup toute la configuration du switch (nom, VLAN, ports, trunks) — sans l'enregistrer. */
+  pasteConfig(): void {
+    this.ensurePlugged(A.pc, A.desk);
+    this.type([...this.cfgLines('host'), ...this.cfgLines('vlans'), ...this.cfgLines('accessA'), ...this.cfgLines('trunks')], 'Configuration complète de SW-01');
+    this.toast('Configuration collée dans la console de SW-01 (nom, VLAN, port de Julie, trunks). Il reste à l’enregistrer : end puis write memory.', 'ok', '⚡ Config collée');
+    this.lastSig = '';
+  }
+
+  /** Réalise l'étape courante à la place du joueur (avec les vraies commandes, visibles dans la console). */
+  autoStep(): void {
+    const i = this.index;
+    const s = this.steps[i];
+    const net = this.net();
+    const now = Date.now();
+    const flags = this.office().state.flags;
+    const pingFlag = (pc: string, ip: string | null) => {
+      if (ip && net.ping(pc, ip).result === 'ok') flags[`ping:${pc}:${ip}`] = now;
+    };
+    if (s?.ack) this.acked.add(i);
+    else if (i === 1) this.ensurePlugged(A.pc, A.desk);
+    else if (i === 2) this.ensurePatched(A.pp, 'Fa0/1');
+    else if (i === 3) {
+      this.ensurePlugged(A.pc, A.desk);
+      this.ensurePatched(A.pp, 'Fa0/1');
+      flags[`ipconfig:${A.pc}`] = now;
+    } else if (i === 4) this.type(this.cfgLines('host'), 'Nom du switch');
+    else if (i === 5) this.type(this.cfgLines('vlans'), 'Création des VLAN');
+    else if (i === 6) this.type(this.cfgLines('accessA'), 'Port de Julie');
+    else if (i === 7) this.type(this.cfgLines('trunks'), 'Trunks');
+    else if (i === 8) {
+      this.office().pc(A.pc)!.released = false;
+      flags[`ipconfig:${A.pc}`] = now;
+    } else if (i === 9) {
+      pingFlag(A.pc, this.gw(this.plan.comptaNet));
+      pingFlag(A.pc, '192.168.99.10');
+    } else if (i === 10) {
+      this.ensurePlugged(B.pc, B.desk);
+      this.type(this.cfgLines('accessB'), 'Port de Thomas');
+    } else if (i === 11) pingFlag(B.pc, net.hostIp(A.pc).ip);
+    else if (i === 12) this.type(['write memory'], 'Enregistrement');
+    net.changed();
+    this.office().changed();
+    if (!s?.ack) this.toast(`Étape « ${s?.title} » faite pour toi. Lis bien le « Pourquoi ? » !`, 'info', '⏭️ Étape automatique');
+    this.lastSig = '';
   }
 
   /** Configuration complète de SW-01 à taper, commentée ligne par ligne (selon le plan et les ports brassés). */
@@ -382,6 +492,7 @@ export class BuildGuide {
     ];
     return `<div class="b-cfg"><div class="b-plan-h">🔧 Configuration de SW-01 (à taper dans la console de la baie)</div>
       ${lines.map(([cmd, why, ok]) => (cmd === '!' ? '<div class="b-sep"></div>' : `<div class="b-line"><code>${escapeHtml(cmd)}</code>${ok ? (ok() ? ' <b class="b-ok">✔</b>' : ' <b class="b-ko">○</b>') : ''}${why ? `<small>${escapeHtml(why)}</small>` : ''}</div>`)).join('')}
+      <button class="b-paste" data-b="paste">⚡ Coller toute cette configuration dans la console</button>
       <div class="b-plan-f">Astuces : <b>Tab</b> complète une commande, <b>?</b> liste les possibilités, <b>↑</b> rappelle la commande précédente, les abréviations marchent (<code>conf t</code>, <code>int fa0/1</code>, <code>sw mo acc</code>, <code>wr</code>). Pour plusieurs ports : <code>interface range Fa0/2 - 4</code>.</div></div>`;
   }
 
@@ -403,9 +514,10 @@ export class BuildGuide {
       ${s.ack ? `<button class="b-ack" data-b="ack">${escapeHtml(s.ack)} <small>(Entrée)</small></button>` : ''}
       ${s.how ? `<div class="b-how">💡 ${s.how}</div>` : ''}
       ${s.checks.length ? `<ul class="b-checks">${s.checks.map((c) => `<li class="${c.ok() ? 'ok' : ''}">${c.ok() ? '✅' : '⬜'} ${escapeHtml(c.label)}</li>`).join('')}</ul>` : ''}
+      ${!s.ack && s.checks.length ? '<button class="b-auto" data-b="auto">⏭️ Faire cette étape pour moi</button>' : ''}
       <button class="b-whyb" data-b="why">❓ Pourquoi ? ${this.showWhy ? '▴' : '▾'}</button>
       ${this.showWhy ? `<div class="b-why">${s.why}</div>` : ''}
-      <div class="b-foot"><small class="b-keys">G : réduire · L : plan · K : config</small><button class="b-quit" data-b="quit">Quitter le guide</button></div>`;
+      <div class="b-foot"><small class="b-keys">G : réduire · L : plan · K : config · N : faire l’étape · V : coller la config</small><button class="b-quit" data-b="quit">Quitter le guide</button></div>`;
     this.root.classList.remove('hidden');
   }
 }

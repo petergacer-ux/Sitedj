@@ -650,3 +650,6 @@ body.touch .tuto { top: 120px; bottom: auto; width: 280px; font-size: 12px; }
 .b-sep { height: 6px; }
 .b-ok { color: #8be59b; } .b-ko { color: #6d7f95; }
 .b-cfg .b-plan-f { color: #9fb2c8; }
+.b-auto { display: block; background: rgba(255,255,255,.08); color: #cfe0f3; border: 1px dashed rgba(255,255,255,.35); border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; margin: 2px 0 6px; }
+.b-auto:hover { background: rgba(255,255,255,.16); }
+.b-paste { display: block; width: 100%; margin: 8px 0 4px; background: #3a8bfd; color: #fff; border: 0; border-radius: 6px; padding: 7px 10px; font: inherit; font-weight: 700; cursor: pointer; }
