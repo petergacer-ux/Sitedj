@@ -31,6 +31,7 @@ import { ModelLoader } from './ModelLoader';
 import { animateNpc, buildSeatedNpc, buildStandingNpc, setNpcFace, type NpcBuild } from './npc';
 import type { Office } from '../sim/Office';
 import { ScreenManager } from './ScreenManager';
+import { buildSecretClub, type SecretClub, type SecretSpot } from './SecretClub';
 import { StaticBatcher } from './StaticBatcher';
 
 export interface FocusView {
@@ -57,6 +58,8 @@ export interface WorldActions {
   printer(name: string): void;
   door(door: Door): void;
   tv(): void;
+  /** Pièce cachée (clin d'œil) : voir SecretClub.ts. */
+  secret(what: SecretSpot): void;
 }
 
 export class World {
@@ -82,6 +85,7 @@ export class World {
   private faces = new Map<string, THREE.Texture>();
   private boss!: NpcBuild;
   private miniSwitch!: THREE.Group;
+  private club!: SecretClub;
   private time = 0;
 
   constructor(
@@ -273,6 +277,12 @@ export class World {
     this.root.add(this.miniSwitch);
     I.register({ id: 'miniswitch', object: this.miniSwitch, label: () => (this.miniSwitch.visible ? 'E — Examiner le petit switch perso' : null), onInteract: () => A.printer('MINI-SWITCH'), maxDistance: 1.8 });
 
+    // --- Pièce cachée derrière la salle serveur (clin d'œil) ---
+    this.club = buildSecretClub(ctx, I, A);
+    this.doors.push(this.club.door);
+    this.occluders.push(this.club.door.panel);
+    this.npcs.push(...this.club.npcs);
+
     // On fige les objets statiques en InstancedMesh.
     const propsGroup = props.build('props', true, true);
     const solidGroup = solid.build('solid', true, true);
@@ -437,6 +447,7 @@ export class World {
       if (b) b.position.y = 2.05 + Math.sin(this.time * 4) * 0.04;
     }
     for (const d of this.doors) d.update(dt);
+    this.club.update(this.time);
     for (const n of this.npcs) animateNpc(n, this.time);
     // Le PNJ à qui on parle pivote sur sa chaise vers le joueur ; les autres reviennent face à leur écran.
     const v = new THREE.Vector3();

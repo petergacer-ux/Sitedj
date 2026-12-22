@@ -6,6 +6,9 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   base: './',
   server: { open: false },
+  // Le dépôt contient aussi le site DJ : sans cette ligne, Vite remonte jusqu'à son postcss.config.mjs
+  // (Tailwind) et le build du jeu échoue ou transforme son CSS. Ici, aucun plugin PostCSS.
+  css: { postcss: { plugins: [] } },
   // Three.js pèse ~600 ko minifié : c'est normal pour un jeu 3D.
   build: { chunkSizeWarningLimit: 1000 },
   test: {

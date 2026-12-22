@@ -118,7 +118,8 @@ function buildWall(ctx: BuildCtx, w: WallDef): void {
   // On découpe le segment autour des ouvertures.
   const pieces: [number, number][] = [];
   let cursor = w.from;
-  const gaps = [...(w.gaps ?? [])].sort((a, b) => a[0] - b[0]);
+  const hidden = w.hiddenGaps ?? [];
+  const gaps = [...(w.gaps ?? []), ...hidden].sort((a, b) => a[0] - b[0]);
   for (const [g1, g2] of gaps) {
     if (g1 > cursor) pieces.push([cursor, g1]);
     cursor = g2;
@@ -145,6 +146,7 @@ function buildWall(ctx: BuildCtx, w: WallDef): void {
   // Linteaux au-dessus des ouvertures + encadrements
   for (const [g1, g2] of gaps) {
     place(g1, g2, DOOR_H, WALL_H, wallMat);
+    if (hidden.some((h) => h[0] === g1)) continue; // passage dérobé : pas d'encadrement
     const frameMat = mat(C.doorFrame);
     if (w.axis === 'x') {
       ctx.props.box(frameMat, [0.05, DOOR_H, WALL_T + 0.04], [g1 + 0.025, DOOR_H / 2, w.at]);
@@ -162,9 +164,19 @@ function buildWall(ctx: BuildCtx, w: WallDef): void {
     const breaks = [0, 8, 14, 18, 28, 34, 40]; // jonctions des cloisons
     const southBreaks = [0, 14, 30, 35, 40];
     const list = w.at === 0 ? breaks : southBreaks;
+    // Un bandeau vitré ne passe jamais devant une ouverture : on le coupe autour.
+    const spans: [number, number][] = [];
     for (let i = 0; i < list.length - 1; i++) {
-      const a = list[i] + 0.4;
+      let a = list[i] + 0.4;
       const b = list[i + 1] - 0.4;
+      for (const [g1, g2] of gaps) {
+        if (g2 + 0.25 <= a || g1 - 0.25 >= b) continue;
+        if (g1 - 0.25 - a >= 0.8) spans.push([a, g1 - 0.25]);
+        a = g2 + 0.25;
+      }
+      if (b - a >= 0.8) spans.push([a, b]);
+    }
+    for (const [a, b] of spans) {
       ctx.props.box(sky, [b - a, 1.3, 0.01], [(a + b) / 2, 1.75, zFace]);
       ctx.props.box(mullion, [b - a + 0.06, 0.06, 0.04], [(a + b) / 2, 1.08, zFace]);
       ctx.props.box(mullion, [b - a + 0.06, 0.06, 0.04], [(a + b) / 2, 2.42, zFace]);
