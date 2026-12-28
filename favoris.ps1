@@ -12,6 +12,52 @@
 
 $ErrorActionPreference = 'Stop'
 
+# --- Acces SQLite via winsqlite3.dll (fourni avec Windows 10/11, rien a installer) ---
+$script:sqliteReady = $false
+try {
+    Add-Type -ErrorAction Stop -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+public static class WinSqlite {
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_open16", CharSet=CharSet.Unicode)]
+    static extern int Open(string f, out IntPtr db);
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_prepare16_v2", CharSet=CharSet.Unicode)]
+    static extern int Prepare(IntPtr db, string sql, int n, out IntPtr stmt, IntPtr tail);
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_step")]
+    static extern int Step(IntPtr stmt);
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_column_text16")]
+    static extern IntPtr ColText(IntPtr stmt, int i);
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_finalize")]
+    static extern int FinalizeStmt(IntPtr stmt);
+    [DllImport("winsqlite3.dll", EntryPoint="sqlite3_close")]
+    static extern int CloseDb(IntPtr db);
+    public static List<string[]> Query(string dbPath, string sql, int ncols) {
+        var rows = new List<string[]>();
+        IntPtr db = IntPtr.Zero;
+        if (Open(dbPath, out db) != 0) { if (db != IntPtr.Zero) CloseDb(db); return rows; }
+        try {
+            IntPtr stmt = IntPtr.Zero;
+            if (Prepare(db, sql, -1, out stmt, IntPtr.Zero) != 0) return rows;
+            try {
+                while (Step(stmt) == 100) {
+                    var r = new string[ncols];
+                    for (int i = 0; i < ncols; i++) {
+                        IntPtr p = ColText(stmt, i);
+                        r[i] = (p == IntPtr.Zero) ? "" : Marshal.PtrToStringUni(p);
+                    }
+                    rows.Add(r);
+                }
+            } finally { FinalizeStmt(stmt); }
+        } finally { CloseDb(db); }
+        return rows;
+    }
+}
+"@
+    $script:sqliteReady = $true
+}
+catch { $script:sqliteReady = $false }
+
 # --- Encodage HTML minimal ---
 function Enc($s) {
     if ($null -eq $s) { return '' }
@@ -93,6 +139,36 @@ function Walk-Firefox($node, $path, $indent) {
         if ($node.children) { foreach ($child in $node.children) { Walk-Firefox $child $sub ($indent + 4) } }
         [void]$script:sb.AppendLine("$pad</DL><p>")
     }
+}
+
+# --- Lecture directe de places.sqlite (donnees actuelles) via winsqlite3 ---
+function Add-FirefoxSqlite($placesPath, $profil) {
+    if (-not $script:sqliteReady) { return 0 }
+    if (-not (Test-Path $placesPath)) { return 0 }
+    $tmp = Join-Path $env:TEMP ("places_{0}.sqlite" -f ([guid]::NewGuid().ToString('N')))
+    try { Copy-Item -LiteralPath $placesPath -Destination $tmp -Force } catch { return 0 }
+    $res = $null
+    try {
+        $sql = "SELECT COALESCE(par.title,''), b.title, p.url, CAST(b.dateAdded AS TEXT) " +
+               "FROM moz_bookmarks b JOIN moz_places p ON b.fk = p.id " +
+               "LEFT JOIN moz_bookmarks par ON b.parent = par.id " +
+               "WHERE b.type = 1 AND p.url LIKE 'http%' ORDER BY b.dateAdded"
+        $res = [WinSqlite]::Query($tmp, $sql, 4)
+    }
+    catch { $res = $null }
+    finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    if (-not $res) { return 0 }
+
+    $n = 0
+    foreach ($r in $res) {
+        $dossier = $r[0]
+        $nom = if ([string]::IsNullOrWhiteSpace($r[1])) { $r[2] } else { $r[1] }
+        $url = $r[2]
+        $script:rows.Add([pscustomobject]@{ Profil = $profil; Dossier = $dossier; Nom = $nom; URL = $url; Date = (Fmt-Date (To-UnixFromFirefox $r[3])) }) | Out-Null
+        [void]$script:sb.AppendLine("    <DT><A HREF=`"$url`">$(Enc $nom)</A>")
+        $n++
+    }
+    return $n
 }
 
 function Nouveau-Html {
@@ -180,20 +256,39 @@ else {
     $script:rows = New-Object System.Collections.Generic.List[object]
     Nouveau-Html
 
+    if (-not $script:sqliteReady) {
+        Write-Host "  (winsqlite3 indisponible : lecture via sauvegardes .jsonlz4 uniquement)"
+    }
     $profilsFF = Get-ChildItem -Path $ffBase -Directory -ErrorAction SilentlyContinue
     foreach ($prof in $profilsFF) {
-        $backupDir = Join-Path $prof.FullName 'bookmarkbackups'
-        if (-not (Test-Path $backupDir)) { continue }
-        $backup = Get-ChildItem -Path $backupDir -Filter '*.jsonlz4' -ErrorAction SilentlyContinue |
-                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (-not $backup) { Write-Host "  Profil $($prof.Name) : aucune sauvegarde de favoris."; continue }
-        try {
-            $texte = Decompress-MozLz4 $backup.FullName
-            if (-not $texte) { throw "decompression vide" }
-            $json = $texte | ConvertFrom-Json
-        } catch { Write-Host "  Profil $($prof.Name) : lecture impossible ($_)"; continue }
         $script:curProfil = $prof.Name
-        if ($json.children) { foreach ($child in $json.children) { Walk-Firefox $child '' 4 } }
+        $avant = $script:rows.Count
+
+        # 1) places.sqlite : les marque-pages ACTUELS (via winsqlite3)
+        $places = Join-Path $prof.FullName 'places.sqlite'
+        $n = Add-FirefoxSqlite $places $prof.Name
+
+        # 2) Repli : la sauvegarde .jsonlz4 la plus recente
+        if ($n -eq 0) {
+            $backupDir = Join-Path $prof.FullName 'bookmarkbackups'
+            if (Test-Path $backupDir) {
+                $backup = Get-ChildItem -Path $backupDir -Filter '*.jsonlz4' -ErrorAction SilentlyContinue |
+                          Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($backup) {
+                    try {
+                        $texte = Decompress-MozLz4 $backup.FullName
+                        if ($texte) {
+                            $json = $texte | ConvertFrom-Json
+                            if ($json.children) { foreach ($child in $json.children) { Walk-Firefox $child '' 4 } }
+                        }
+                    } catch { }
+                }
+            }
+        }
+
+        $compte = $script:rows.Count - $avant
+        if ($compte -eq 0) { Write-Host ("  Profil {0,-22} : aucun marque-page." -f $prof.Name) }
+        else { Write-Host ("  Profil {0,-22} : {1} favoris" -f $prof.Name, $compte) }
     }
 
     [void]$script:sb.AppendLine('</DL><p>')
